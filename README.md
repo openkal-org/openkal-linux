@@ -1,6 +1,6 @@
 # openkal-linux
 
-The reference implementation of [openkal](https://github.com/mcpplibs/openkal)
+The reference implementation of [openkal](https://github.com/openkal-org/openkal)
 for Linux, written on the kernel's own system-call interface.
 
 ```toml
@@ -541,7 +541,7 @@ that differed between implementations would be testing implementations rather
 than the specification.
 
 ```bash
-git clone https://github.com/mcpplibs/openkal .spec
+git clone https://github.com/openkal-org/openkal .spec
 bash .spec/tools/run-conformance.sh openkal-linux . full,optional
 ```
 
