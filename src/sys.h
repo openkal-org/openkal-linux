@@ -133,6 +133,8 @@ enum : okl_long {
     // openkal 0.17: a rename that does not replace, a program found by its
     // number, how one ended, and the request reproduced.
     nr_renameat2 = 316, nr_pidfd_open = 434, nr_waitid = 247,
+    // openkal 0.27.1: openkal.event (a queue, its wake, a program's descriptor)
+    nr_epoll_create1 = 291, nr_epoll_ctl = 233, nr_epoll_pwait = 281, nr_eventfd2 = 290,
     nr_rt_sigprocmask = 14,
     // openkal 0.20: transfers at an offset, a range's backing returned, and
     // whether a file may be written by this program (a control group's).
@@ -307,6 +309,8 @@ enum : okl_long {
     nr_ppoll = 73,
     // openkal 0.17, as on the other architecture.
     nr_renameat2 = 276, nr_pidfd_open = 434, nr_waitid = 95,
+    // openkal 0.27.1: openkal.event, as on the other architecture
+    nr_epoll_create1 = 20, nr_epoll_ctl = 21, nr_epoll_pwait = 22, nr_eventfd2 = 19,
     nr_rt_sigprocmask = 135,
     // openkal 0.20, as on the other architecture.
     nr_pread64 = 67, nr_pwrite64 = 68, nr_madvise = 233, nr_faccessat = 48,
@@ -411,6 +415,8 @@ enum : okl_long {
     nr_memfd_create = 356,
     nr_ppoll = 414,
     nr_renameat2 = 353, nr_pidfd_open = 434, nr_waitid = 284,
+    // openkal 0.27.1: openkal.event
+    nr_epoll_create1 = 329, nr_epoll_ctl = 255, nr_epoll_pwait = 319, nr_eventfd2 = 328,
     nr_rt_sigprocmask = 175,
     nr_pread64 = -1, nr_pwrite64 = -1, nr_madvise = 219, nr_faccessat = 307,
     nr_mseal = 462, nr_statx = 383, nr_getrusage = 77, nr_sigaltstack = 186,
@@ -443,7 +449,7 @@ enum : int {
     e_inval = 22, e_nfile = 23, e_mfile = 24, e_notty = 25, e_fbig = 27,
     e_nospc = 28, e_spipe = 29, e_rofs = 30, e_pipe = 32, e_range = 34,
     e_nametoolong = 36, e_nosys = 38, e_notempty = 39, e_loop = 40,
-    e_timedout = 110, e_connreset = 104, e_dquot = 122,
+    e_timedout = 110, e_connreset = 104, e_dquot = 122, e_notsock = 88,
 };
 
 // --- constants the kernel defines ------------------------------------------
@@ -1017,6 +1023,21 @@ struct ksockaddr_storage {
     unsigned short family;
     unsigned char  pad[126];
 };
+
+// --- openkal.event (0.27.1) -------------------------------------------------
+// The kernel's `struct epoll_event': packed on x86-64 (and of the same twelve bytes on i386, whose
+// eight-byte members are four-byte aligned), sixteen bytes with padding elsewhere.
+#if defined(__x86_64__) || defined(__i386__)
+struct __attribute__((packed)) kepoll_event {
+#else
+struct kepoll_event {
+#endif
+    unsigned  events;
+    okl_u64   data;
+};
+enum : unsigned { epoll_in = 0x001, epoll_out = 0x004, epoll_err = 0x008, epoll_hup = 0x010 };
+enum : int { epoll_ctl_add = 1, epoll_ctl_del = 2, epoll_ctl_mod = 3, epoll_cloexec = 0x80000, efd_cloexec = 0x80000 };
+inline constexpr int msg_dontwait = 0x40, msg_nosignal = 0x4000;
 
 // --- openkal.timeout -------------------------------------------------------
 struct kpollfd {

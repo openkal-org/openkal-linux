@@ -1,6 +1,8 @@
 #include "sys.h"
 #include "internal.h"
 
+namespace okl { kal_uintptr event_props(); }   // event.cpp (openkal 0.27.1)
+
 // What this implementation says about itself before it is used.
 //
 // NOT AN INTERFACE, AND SO NOT CONDITIONAL ON ONE. Every conforming
@@ -30,6 +32,8 @@ kal_u64 kal_interfaces(void) {
          | KAL_IFACE_PROF     | KAL_IFACE_DEBUG
          // 0.27.4 (openkal 0.26.2): the Secret Service over the session bus.
          | KAL_IFACE_SECRET
+         // 0.28.1 (openkal 0.27.1): many sources in one wait, over epoll (event.cpp).
+         | KAL_IFACE_EVENT
          ;
 }
 
@@ -45,6 +49,7 @@ kal_uintptr kal_props(kal_u64 iface) {
     if (iface == KAL_IFACE_PROF)     return okl_prof_props();
     if (iface == KAL_IFACE_DEBUG)    return okl_debug_props();
     if (iface == KAL_IFACE_DATAGRAM) return okl_datagram_props();
+    if (iface == KAL_IFACE_EVENT)    return okl::event_props();
     if (iface == KAL_IFACE_CONN)     return okl_net_props() | KAL_CONN_PROP_ADDRESS | KAL_CONN_PROP_STREAM_HANDLES;
     return 0;
 }

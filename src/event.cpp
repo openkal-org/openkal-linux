@@ -1,0 +1,455 @@
+// openkal.event upon epoll(7), eventfd(2) and pidfd_open(2) (openkal 0.27.1, clause 7.24).
+//
+// A COMPLETION QUEUE OVER A READINESS ONE, WITH NOTHING WATCHING BETWEEN TWO WAITS. epoll reports
+// that a descriptor would transfer without blocking; the operation the caller submitted --- the
+// read into its buffer, the receive, the accept, the wait for a program --- is performed inside
+// the caller's own kal_event_wait once its descriptor is reported, which is the call the caller
+// would have made then (clause 6.3). The queue keeps the submitted operations and their interest
+// in the epoll set, and no context of its own.
+//
+// io_uring would complete the operations in the kernel. It is refused by the default seccomp
+// profile of the common container runtimes, and an implementation is used where it is placed;
+// epoll is everywhere this implementation runs, and the interface does not change if io_uring
+// is added beneath it.
+//
+// WHAT IS PERFORMED NEVER BLOCKS. A read after readiness returns what is there. A write is one
+// call: `sendto' with MSG_DONTWAIT on a socket, at most PIPE_BUF bytes on a pipe --- the room a
+// pipe reported writable is guaranteed to have --- so a write completes with how much it moved,
+// as clause 7.24 states. A regular file is never reported by epoll (EPERM at registration): its
+// operation is performed at submission, which a disk read is in every environment.
+//
+// RELEASING A SOURCE CANCELS WHAT IS SUBMITTED UPON IT (clause 7.24, item 1): kal_close calls
+// `okl::event_forget' with the descriptor before closing it, which removes it from every queue
+// and completes its operations with kal_err_closed.
+#include "sys.h"
+#include "handle.h"
+#include "internal.h"
+#include <openkal/event.h>
+#include <openkal/conn.h>
+#include <openkal/process.h>
+#include <openkal/memory.h>
+
+namespace okl { int process_pidfd(kal_process h); }
+
+namespace {
+
+constexpr unsigned kMagic = 0x6b65766eu;   // "kevn"
+constexpr kal_uintptr kPipeBuf = 4096;     // PIPE_BUF: what a writable pipe has room for
+
+enum class op_kind : unsigned { read, write, recv, accept, exit };
+
+struct op {
+    bool          used = false;
+    op_kind       kind = op_kind::read;
+    kal_u64       tag = 0;
+    int           fd = -1;        // the descriptor reported: the stream's, the socket's, the pidfd
+    bool          own = false;    // the pidfd, opened for this operation
+    kal_uintptr   word = 0;       // the handle as the caller gave it
+    void*         buf = nullptr;
+    kal_uintptr   len = 0;
+    kal_message*  msg = nullptr;
+};
+
+struct done { kal_u64 tag; kal_intptr result; kal_uintptr word, count; };
+
+struct queue {
+    unsigned     magic = kMagic;
+    int          ep = -1, wake = -1;
+    int          lock = 0;
+    int          waiting = 0;
+    op*          ops = nullptr;
+    kal_uintptr  ops_cap = 0;
+    done*        ready = nullptr;
+    kal_uintptr  ready_n = 0, ready_cap = 0;
+    queue*       next = nullptr;
+};
+
+// THE LOCKS ARE HELD FOR A FEW WORDS' WORK, NEVER ACROSS A WAIT: a spin is what they need.
+void spin_lock(int& l) { while (__atomic_exchange_n(&l, 1, __ATOMIC_ACQUIRE)) {} }
+void spin_unlock(int& l) { __atomic_store_n(&l, 0, __ATOMIC_RELEASE); }
+
+// Every live queue, for a release of a source to find its operations.
+int    g_lock = 0;
+queue* g_queues = nullptr;
+
+queue* of(kal_event q) {
+    auto* p = reinterpret_cast<queue*>(q.h);
+    return p && p->magic == kMagic ? p : nullptr;
+}
+
+template <class T>
+bool grow(T*& a, kal_uintptr& cap, kal_uintptr want) {
+    if (want <= cap) return true;
+    kal_uintptr n = cap ? cap * 2 : 16;
+    while (n < want) n *= 2;
+    auto* b = static_cast<T*>(kal_alloc(n * sizeof(T), alignof(T)));
+    if (!b) return false;
+    for (kal_uintptr i = 0; i < n; ++i) b[i] = T{};
+    for (kal_uintptr i = 0; i < cap; ++i) b[i] = a[i];
+    if (a) kal_free(a, cap * sizeof(T), alignof(T));
+    a = b;
+    cap = n;
+    return true;
+}
+
+void ring(queue* q) {
+    const okl_u64 one = 1;
+    okl::sys(okl::nr_write, q->wake, reinterpret_cast<okl_long>(&one), sizeof one);
+}
+
+// A completion handed back at the next wait; the caller holds the lock. False without room.
+bool finish(queue* q, kal_u64 tag, kal_intptr result, kal_uintptr word = 0, kal_uintptr count = 0) {
+    if (!grow(q->ready, q->ready_cap, q->ready_n + 1)) return false;
+    q->ready[q->ready_n++] = done{ tag, result, word, count };
+    return true;
+}
+
+bool reads(op_kind k) { return k != op_kind::write; }
+
+// What the epoll set asks of `fd': the union of what its operations wait for.
+unsigned interest(queue* q, int fd) {
+    unsigned e = 0;
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i)
+        if (q->ops[i].used && q->ops[i].fd == fd) e |= reads(q->ops[i].kind) ? okl::epoll_in : okl::epoll_out;
+    return e;
+}
+
+// Brings the set's interest in `fd' to what its operations ask; `was' is what it was before.
+void update(queue* q, int fd, unsigned was) {
+    const unsigned now = interest(q, fd);
+    if (now == was) return;
+    okl::kepoll_event ev{ now, static_cast<okl_u64>(fd) };
+    const int how = was == 0 ? okl::epoll_ctl_add : now == 0 ? okl::epoll_ctl_del : okl::epoll_ctl_mod;
+    okl::sys(okl::nr_epoll_ctl, q->ep, how, fd, reinterpret_cast<okl_long>(&ev));
+}
+
+void drop(queue* q, op& o) {
+    const int fd = o.fd;
+    const unsigned was = interest(q, fd);
+    const bool own = o.own;
+    o.used = false;
+    update(q, fd, was);
+    if (own) okl::sys(okl::nr_close, fd);
+}
+
+// THE OPERATION, PERFORMED NOW THAT ITS DESCRIPTOR WAS REPORTED (or, for a regular file, at
+// submission). Completes it and releases its slot; the caller holds the lock.
+void perform(queue* q, op& o) {
+    kal_intptr result = 0;
+    kal_uintptr word = 0, count = 0;
+    switch (o.kind) {
+        case op_kind::read: {
+            okl_long r;
+            do r = okl::sys(okl::nr_read, o.fd, reinterpret_cast<okl_long>(o.buf), static_cast<okl_long>(o.len));
+            while (okl::interrupted(r));
+            result = okl::failed(r) ? -okl::translate(r) : static_cast<kal_intptr>(r);
+            break;
+        }
+        case op_kind::write: {
+            okl_long r;
+            do r = okl::sys(okl::nr_sendto, o.fd, reinterpret_cast<okl_long>(o.buf), static_cast<okl_long>(o.len),
+                            okl::msg_dontwait | okl::msg_nosignal, 0, 0);
+            while (okl::interrupted(r));
+            if (r == -okl::e_notsock) {
+                const kal_uintptr n = o.len < kPipeBuf ? o.len : kPipeBuf;
+                do r = okl::sys(okl::nr_write, o.fd, reinterpret_cast<okl_long>(o.buf), static_cast<okl_long>(n));
+                while (okl::interrupted(r));
+            }
+            if (r == -okl::e_again) return;   // reported writable and full again: waits on
+            result = okl::failed(r) ? -okl::translate(r) : static_cast<kal_intptr>(r);
+            break;
+        }
+        case op_kind::recv: {
+            const int e = kal_conn_recv(kal_conn{ o.word }, o.msg);
+            result = e == kal_ok ? static_cast<kal_intptr>(o.msg->len) : -e;
+            count = e == kal_ok ? o.msg->count : 0;
+            break;
+        }
+        case op_kind::accept: {
+            kal_conn c{};
+            const int e = kal_conn_accept(kal_listener{ o.word }, &c);
+            result = e == kal_ok ? 0 : -e;
+            word = e == kal_ok ? c.h : 0;
+            break;
+        }
+        case op_kind::exit: {
+            int status = 0, terminated = 0;
+            const int e = kal_process_wait(kal_process{ o.word }, &status, &terminated);
+            result = e == kal_ok ? 0 : -e;
+            word = static_cast<kal_uintptr>(status);
+            count = static_cast<kal_uintptr>(terminated);
+            break;
+        }
+    }
+    const kal_u64 tag = o.tag;
+    drop(q, o);
+    finish(q, tag, result, word, count);
+}
+
+// One more operation upon `fd'. kal_err_again where one already waits in the same direction.
+int submit(kal_event qh, op o) {
+    queue* q = of(qh);
+    if (!q || o.fd < 0) {
+        if (o.own && o.fd >= 0) okl::sys(okl::nr_close, o.fd);
+        return kal_err_invalid;
+    }
+    spin_lock(q->lock);
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
+        const op& p = q->ops[i];
+        if (p.used && ((p.fd == o.fd && reads(p.kind) == reads(o.kind)) || (o.kind == op_kind::exit && p.kind == op_kind::exit && p.word == o.word))) {
+            spin_unlock(q->lock);
+            if (o.own) okl::sys(okl::nr_close, o.fd);
+            return kal_err_again;
+        }
+    }
+    kal_uintptr slot = q->ops_cap;
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i)
+        if (!q->ops[i].used) { slot = i; break; }
+    if (slot == q->ops_cap && !grow(q->ops, q->ops_cap, q->ops_cap + 1)) {
+        spin_unlock(q->lock);
+        if (o.own) okl::sys(okl::nr_close, o.fd);
+        return kal_err_no_memory;
+    }
+    const unsigned was = interest(q, o.fd);
+    o.used = true;
+    q->ops[slot] = o;
+    const unsigned now = interest(q, o.fd);
+    okl::kepoll_event ev{ now, static_cast<okl_u64>(o.fd) };
+    const okl_long r = okl::sys(okl::nr_epoll_ctl, q->ep, was == 0 ? okl::epoll_ctl_add : okl::epoll_ctl_mod,
+                                o.fd, reinterpret_cast<okl_long>(&ev));
+    if (r == -okl::e_perm) {
+        // A regular file: epoll never reports it, and its transfer does not wait for anything
+        // another program does. Performed now; its completion waits for the next wait.
+        q->ops[slot].used = false;
+        op now_op = o;
+        now_op.used = true;
+        q->ops[slot] = now_op;
+        perform(q, q->ops[slot]);
+        spin_unlock(q->lock);
+        ring(q);
+        return kal_ok;
+    }
+    if (okl::failed(r)) {
+        q->ops[slot].used = false;
+        spin_unlock(q->lock);
+        if (o.own) okl::sys(okl::nr_close, o.fd);
+        return okl::translate(r);
+    }
+    spin_unlock(q->lock);
+    return kal_ok;
+}
+
+}  // namespace
+
+namespace okl {
+
+// Before a source is released: its operations, in every queue, complete with kal_err_closed.
+// `fd' is the descriptor; for a program, `word' is its handle and `fd' is -1.
+void event_forget(int fd, kal_uintptr process_word) {
+    if (!__atomic_load_n(&g_queues, __ATOMIC_ACQUIRE)) return;   // no queue: every release pays one load
+    spin_lock(g_lock);
+    for (queue* q = g_queues; q; q = q->next) {
+        spin_lock(q->lock);
+        bool any = false;
+        for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
+            op& o = q->ops[i];
+            if (!o.used) continue;
+            const bool match = process_word ? (o.kind == op_kind::exit && o.word == process_word) : o.fd == fd;
+            if (!match) continue;
+            const kal_u64 tag = o.tag;
+            drop(q, o);
+            finish(q, tag, -kal_err_closed);
+            any = true;
+        }
+        spin_unlock(q->lock);
+        if (any) ring(q);
+    }
+    spin_unlock(g_lock);
+}
+
+kal_uintptr event_props() {
+    static int exits = -1;   // whether this kernel gives a program's descriptor (5.3)
+    if (__atomic_load_n(&exits, __ATOMIC_ACQUIRE) < 0) {
+        const okl_long fd = okl::sys(okl::nr_pidfd_open, okl::sys(okl::nr_getpid), 0);
+        if (!okl::failed(fd)) okl::sys(okl::nr_close, fd);
+        __atomic_store_n(&exits, okl::failed(fd) ? 0 : 1, __ATOMIC_RELEASE);
+    }
+    return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_FILE | KAL_EVENT_PROP_TERMINAL
+         | (__atomic_load_n(&exits, __ATOMIC_ACQUIRE) ? KAL_EVENT_PROP_EXIT : 0);
+}
+
+void event_close(kal_event qh) {
+    queue* q = of(qh);
+    if (!q) return;
+    spin_lock(g_lock);
+    for (queue** p = &g_queues; *p; p = &(*p)->next)
+        if (*p == q) { *p = q->next; break; }
+    spin_unlock(g_lock);
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i)
+        if (q->ops[i].used && q->ops[i].own) okl::sys(okl::nr_close, q->ops[i].fd);
+    okl::sys(okl::nr_close, q->ep);
+    okl::sys(okl::nr_close, q->wake);
+    if (q->ops) kal_free(q->ops, q->ops_cap * sizeof(op), alignof(op));
+    if (q->ready) kal_free(q->ready, q->ready_cap * sizeof(done), alignof(done));
+    q->magic = 0;
+    kal_free(q, sizeof(queue), alignof(queue));
+}
+
+}  // namespace okl
+
+extern "C" {
+
+int kal_event_open(kal_event* out) {
+    if (!out) return kal_err_invalid;
+    const okl_long ep = okl::sys(okl::nr_epoll_create1, okl::epoll_cloexec);
+    if (okl::failed(ep)) return okl::translate(ep);
+    const okl_long wake = okl::sys(okl::nr_eventfd2, 0, okl::efd_cloexec);
+    if (okl::failed(wake)) { okl::sys(okl::nr_close, ep); return okl::translate(wake); }
+    void* mem = kal_alloc(sizeof(queue), alignof(queue));
+    if (!mem) { okl::sys(okl::nr_close, ep); okl::sys(okl::nr_close, wake); return kal_err_no_memory; }
+    auto* q = static_cast<queue*>(mem);
+    *q = queue{};
+    q->ep = static_cast<int>(ep);
+    q->wake = static_cast<int>(wake);
+    okl::kepoll_event ev{ okl::epoll_in, static_cast<okl_u64>(q->wake) };
+    okl::sys(okl::nr_epoll_ctl, q->ep, okl::epoll_ctl_add, q->wake, reinterpret_cast<okl_long>(&ev));
+    spin_lock(g_lock);
+    q->next = g_queues;
+    g_queues = q;
+    spin_unlock(g_lock);
+    out->h = reinterpret_cast<kal_uintptr>(q);
+    return kal_ok;
+}
+
+int kal_event_read(kal_event q, kal_stream s, void* buf, kal_uintptr len, kal_u64 tag) {
+    if (!buf && len) return kal_err_invalid;
+    op o;
+    o.kind = op_kind::read; o.tag = tag; o.fd = static_cast<int>(s.h); o.word = s.h; o.buf = buf; o.len = len;
+    return submit(q, o);
+}
+
+int kal_event_write(kal_event q, kal_stream s, const void* buf, kal_uintptr len, kal_u64 tag) {
+    if (!buf && len) return kal_err_invalid;
+    op o;
+    o.kind = op_kind::write; o.tag = tag; o.fd = static_cast<int>(s.h); o.word = s.h;
+    o.buf = const_cast<void*>(buf); o.len = len;
+    return submit(q, o);
+}
+
+int kal_event_recv(kal_event q, kal_conn c, kal_message* m, kal_u64 tag) {
+    if (!m || m->size < sizeof(kal_message)) return kal_err_invalid;
+    op o;
+    o.kind = op_kind::recv; o.tag = tag; o.fd = okl::unpack(c.h); o.word = c.h; o.msg = m;
+    return submit(q, o);
+}
+
+int kal_event_accept(kal_event q, kal_listener l, kal_u64 tag) {
+    op o;
+    o.kind = op_kind::accept; o.tag = tag; o.fd = okl::unpack(l.h); o.word = l.h;
+    return submit(q, o);
+}
+
+int kal_event_exit(kal_event q, kal_process p, kal_u64 tag) {
+    const int fd = okl::process_pidfd(p);
+    if (fd < 0) return -fd;
+    op o;
+    o.kind = op_kind::exit; o.tag = tag; o.fd = fd; o.own = true; o.word = p.h;
+    return submit(q, o);
+}
+
+int kal_event_post(kal_event qh, kal_u64 tag) {
+    queue* q = of(qh);
+    if (!q) return kal_err_invalid;
+    spin_lock(q->lock);
+    const bool ok = finish(q, tag, 0);
+    spin_unlock(q->lock);
+    if (!ok) return kal_err_no_memory;
+    ring(q);
+    return kal_ok;
+}
+
+int kal_event_cancel(kal_event qh, kal_u64 tag) {
+    queue* q = of(qh);
+    if (!q) return kal_err_invalid;
+    spin_lock(q->lock);
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
+        op& o = q->ops[i];
+        if (!o.used || o.tag != tag) continue;
+        drop(q, o);
+        finish(q, tag, -kal_err_closed);
+        spin_unlock(q->lock);
+        ring(q);
+        return kal_ok;
+    }
+    spin_unlock(q->lock);
+    return kal_err_not_found;
+}
+
+kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, kal_u64 timeout_ns) {
+    queue* q = of(qh);
+    if (!q || (count && !out)) return -kal_err_invalid;
+    for (kal_uintptr i = 0; i < count; ++i)
+        if (out[i].size < sizeof(kal_completion)) return -kal_err_invalid;
+    if (__atomic_exchange_n(&q->waiting, 1, __ATOMIC_ACQUIRE)) return -kal_err_again;
+    // The bound in milliseconds, rounded up: epoll_pwait's unit. KAL_EVENT_FOREVER is -1.
+    okl::ktimespec start{};
+    okl::sys(okl::nr_clock_gettime, 1 /* CLOCK_MONOTONIC */, reinterpret_cast<okl_long>(&start));
+    const okl_u64 began = static_cast<okl_u64>(start.sec) * 1000000000ull + static_cast<okl_u64>(start.nsec);
+    kal_intptr handed = 0;
+    for (;;) {
+        spin_lock(q->lock);
+        if (q->ready_n) {
+            const kal_uintptr n = q->ready_n < count ? q->ready_n : count;
+            for (kal_uintptr i = 0; i < n; ++i) {
+                out[i].tag = q->ready[i].tag;
+                out[i].result = q->ready[i].result;
+                out[i].word = q->ready[i].word;
+                out[i].count = q->ready[i].count;
+            }
+            for (kal_uintptr i = n; i < q->ready_n; ++i) q->ready[i - n] = q->ready[i];
+            q->ready_n -= n;
+            handed = static_cast<kal_intptr>(n);
+        }
+        spin_unlock(q->lock);
+        if (handed || count == 0) break;
+        int ms = -1;
+        if (timeout_ns != KAL_EVENT_FOREVER) {
+            okl::ktimespec now{};
+            okl::sys(okl::nr_clock_gettime, 1, reinterpret_cast<okl_long>(&now));
+            const okl_u64 at = static_cast<okl_u64>(now.sec) * 1000000000ull + static_cast<okl_u64>(now.nsec);
+            const okl_u64 spent = at - began;
+            if (spent >= timeout_ns && timeout_ns != 0) break;
+            const okl_u64 left = timeout_ns == 0 ? 0 : timeout_ns - spent;
+            const okl_u64 left_ms = (left + 999999ull) / 1000000ull;
+            ms = left_ms > 0x7fffffffull ? 0x7fffffff : static_cast<int>(left_ms);
+        }
+        okl::kepoll_event evs[16];
+        okl_long r;
+        do r = okl::sys(okl::nr_epoll_pwait, q->ep, reinterpret_cast<okl_long>(evs), 16, ms, 0, 8);
+        while (okl::interrupted(r));
+        if (okl::failed(r)) { __atomic_store_n(&q->waiting, 0, __ATOMIC_RELEASE); return -okl::translate(r); }
+        for (okl_long i = 0; i < r; ++i) {
+            const int fd = static_cast<int>(evs[i].data);
+            const unsigned got = evs[i].events;
+            if (fd == q->wake) {
+                okl_u64 v;
+                okl::sys(okl::nr_read, q->wake, reinterpret_cast<okl_long>(&v), sizeof v);
+                continue;
+            }
+            const bool in = got & (okl::epoll_in | okl::epoll_hup | okl::epoll_err);
+            const bool out_ = got & (okl::epoll_out | okl::epoll_hup | okl::epoll_err);
+            spin_lock(q->lock);
+            for (kal_uintptr j = 0; j < q->ops_cap; ++j) {
+                op& o = q->ops[j];
+                if (!o.used || o.fd != fd) continue;
+                if (reads(o.kind) ? in : out_) perform(q, o);
+            }
+            spin_unlock(q->lock);
+        }
+        if (r == 0 && timeout_ns == 0) break;
+    }
+    __atomic_store_n(&q->waiting, 0, __ATOMIC_RELEASE);
+    return handed;
+}
+
+}  // extern "C"
