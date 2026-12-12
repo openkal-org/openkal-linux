@@ -7,6 +7,7 @@
 // storage), the clock, a handler's record and the frame chain (a sample of the program's own stack),
 // the record of a signal's action as the kernel and the translator each write it, a started
 // program and its peak, and published instructions run. The program supplies the C library facilities the compiler calls.
+#include <openkal/version.h>
 #include <openkal/stream.h>
 #include <openkal/fs.h>
 #include <openkal/task.h>
@@ -73,7 +74,7 @@ extern "C" int main(int, char**, char**) {
     kal_u64 at = 0;
     rc = kal_fs_seek(f, 0, KAL_SEEK_END, &at);
     check(rc == kal_ok && at == far + 10, "a seek to the end answers a position past 4 GiB");
-    kal::fs::close(f);
+    kal_close(kal_handle{KAL_KIND_FILE, f.h});
     info = kal_node_info{}; info.self_size = sizeof info;
     rc = kal_fs_info(work, fname, sizeof fname - 1, 0, KAL_INFO_KIND | KAL_INFO_SIZE, &info);
     check(rc == kal_ok && info.kind == kal_node_file && info.size == far + 10,
@@ -90,7 +91,7 @@ extern "C" int main(int, char**, char**) {
             if (entry_len == sizeof moved - 1 && kind == kal_node_file) ++listed;
     check(listed == 1, "the directory lists it");
     check(kal_fs_remove(sub, moved, sizeof moved - 1) == kal_ok, "the file is removed");
-    kal::fs::close(sub);
+    kal_close(kal_handle{KAL_KIND_DIR, sub.h});
     check(kal_fs_remove(work, dname, sizeof dname - 1) == kal_ok, "the directory is removed");
     kal_task t{};
     check(kal_task_start(task_body, nullptr, &t) == kal_ok, "a task starts");
@@ -111,10 +112,10 @@ extern "C" int main(int, char**, char**) {
               && (pi.present & KAL_PINFO_CPU) && pi.cpu_ns > 10u * 1000u * 1000u
               && pi.cpu_ns < kal_time_monotonic() - before + 1000u * 1000u * 1000u,
           "the processor time counts the work done");
-    kal::process::close(me);
+    kal_close(kal_handle{KAL_KIND_PROCESS, me.h});
     // A handler's record and the frame chain: a sample of this program's stack names the work and
     // the frames above it.
-    if (kal_props(kal::iface::prof.bits) & KAL_PROF_PROP_SAMPLES) {
+    if (kal_props(KAL_IFACE_PROF) & KAL_PROF_PROP_SAMPLES) {
         check(kal_prof_sample_begin(1000) == kal_ok, "sampling begins");
         sampled(200u * 1000u * 1000u);
         static kal_prof_sample samples[64];
@@ -150,7 +151,7 @@ extern "C" int main(int, char**, char**) {
     check(kal_process_info(child, KAL_PINFO_MEMORY, &ended) == kal_ok
               && ((ended.present & KAL_PINFO_MEMORY) == 0 || ended.memory_peak_bytes > 0),
           "an ended program's peak is stated only from a record the kernel wrote");
-    kal::process::close(child);
+    kal_close(kal_handle{KAL_KIND_PROCESS, child.h});
     // Published instructions run.
     void* code = kal_exec_alloc(sizeof answer_code);
     bool ran = false;
