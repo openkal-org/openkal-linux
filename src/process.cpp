@@ -2156,7 +2156,7 @@ struct unit_identity {
 bool unit_birth(okl_long pid, kal_u64& value) { okl_u64 ticks = 0; if (!started_ticks(pid,ticks)) return false; value = ticks; return true; }
 // The boot, the space and the start of the space's first program, or nothing
 // where one of them cannot be read: a reference is then not made, and the
-// property is not claimed (kal_process_props).
+// property is not claimed (kal_props(KAL_IFACE_PROCESS)).
 bool unit_origin(char* boot, char* space, kal_u64& space_birth) {
     if (self_number() != okl::sys(okl::nr_getpid)) return false;
     const auto fd = okl::openat( okl::at_fdcwd,

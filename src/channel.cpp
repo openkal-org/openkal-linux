@@ -239,7 +239,7 @@ int okl_channel_adopt(kal_stream s, kal_conn* out) {
 }
 
 // A CHANNEL REACHED BY A NAME: a listening socket of the same kind, bound where
-// `kal_net_listen_at' binds its own (net.cpp), so a connector's packets wait in
+// `kal_conn_listen' of a stream binds its own (conn.cpp), so a connector's packets wait in
 // its queue until it is accepted.
 int okl_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out) {
     if (out == nullptr) return kal_err_invalid;

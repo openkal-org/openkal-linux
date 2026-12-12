@@ -1,6 +1,6 @@
 // Thread-local storage for a program that has no C library to establish it.
 //
-// openkal reports, through kal_task_props, whether a context started by
+// openkal reports, through kal_props(KAL_IFACE_TASK), whether a context started by
 // kal_task_start observes the thread-local storage of the toolchain that
 // compiled the program. This implementation reports that it does, and this
 // file is what makes the report true when the program is linked without a C
