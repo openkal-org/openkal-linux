@@ -274,7 +274,7 @@ kal_uintptr event_props() {
         if (!okl::failed(fd)) okl::sys(okl::nr_close, fd);
         __atomic_store_n(&exits, okl::failed(fd) ? 0 : 1, __ATOMIC_RELEASE);
     }
-    return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_FILE | KAL_EVENT_PROP_TERMINAL
+    return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_MESSAGE | KAL_EVENT_PROP_FILE | KAL_EVENT_PROP_TERMINAL
          | (__atomic_load_n(&exits, __ATOMIC_ACQUIRE) ? KAL_EVENT_PROP_EXIT : 0);
 }
 
