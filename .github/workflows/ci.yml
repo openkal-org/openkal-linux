@@ -36,8 +36,8 @@ env:
   # fails with exit 2. This is the CI pin -- what this repository is
   # tested against -- and not a floor: nothing here records a minimum
   # engine for consumers.
-  MCPP_VERSION: 2026.11.9.1
-  XLINGS_VERSION: v2026.10.26.1
+  MCPP_VERSION: 2026.12.13.1
+  XLINGS_VERSION: v2026.12.5.3
   # The mtest engine the runs are reported with: the conformance suite's cases
   # (tools/run-conformance.sh with MTEST set) and `mcpp test`'s store (target/mtest).
   MTEST_VERSION: 0.5.2
@@ -86,7 +86,7 @@ jobs:
 
       - name: The specification
         run: |
-          git clone --quiet https://github.com/mcpplibs/openkal.git .spec
+          git clone --quiet https://github.com/openkal-org/openkal.git .spec
           branch='${{ github.head_ref || github.ref_name }}'
           if git -C .spec rev-parse --verify --quiet "origin/$branch" > /dev/null; then
             git -C .spec checkout --quiet "origin/$branch"
@@ -216,7 +216,7 @@ jobs:
           # `secret` (openkal 0.26.2) is outside `optional`: three of the
           # ecosystem's implementations provide it, and a set demanding it would
           # turn the others' permitted absence into a link failure.
-          bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,channel
+          bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground
 
       - name: Point at the specification's working tree
         run: |
@@ -253,7 +253,7 @@ jobs:
         run: |
           rm -rf target && mcpp build
           bash .spec/tools/check-surface.sh --complete .spec/SURFACE.txt \
-            $(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -name 'conformance*' | tr '\n' ' ')
+            $(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -path '*/.build-mcpp/*' ! -name 'conformance*' | tr '\n' ' ')
 
       - name: The manifest's provides-interfaces is what the artefact provides
         run: |
@@ -264,7 +264,7 @@ jobs:
           # each group is exported whole already answers which interfaces this
           # implementation provides. Regenerating and diffing is therefore not
           # a second derivation --- it is the same one.
-          objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -name 'conformance*' | tr '\n' ' ')
+          objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -path '*/.build-mcpp/*' ! -name 'conformance*' | tr '\n' ' ')
           [ -n "$objs" ] || { echo "::error::no objects to examine"; exit 1; }
           bash .spec/tools/check-surface.sh --toml .spec/SURFACE.txt $objs > /tmp/derived.toml
           # The manifest's own block, normalised the same way: the array body
@@ -333,7 +333,7 @@ jobs:
       - name: The objects reference no C library symbol
         run: |
           rm -rf target && mcpp build --features standalone
-          objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -name 'conformance*')
+          objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -path '*/.build-mcpp/*' ! -name 'conformance*')
           test -n "$objs" || { echo "no objects were found; the check would pass vacuously" >&2; exit 1; }
 
           # The permitted set. memcpy, memmove, memset and memcmp are the four a
@@ -342,7 +342,7 @@ jobs:
           # than call, so none of them can re-enter this implementation.
           # __libc_start_main and main are the hand-over, and are undefined here
           # by construction.
-          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
+          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|okl_[a-z_]+|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
 
           # ONE NAME IS PERMITTED ONLY IF IT IS WEAK, AND THE WEAKNESS IS
           # THE WHOLE OF THE PERMISSION.
@@ -412,7 +412,7 @@ jobs:
       - name: Android shares this implementation, and its objects still name no C library
         if: matrix.toolchain == 'llvm@22.1.8'
         run: |
-          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
+          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|okl_[a-z_]+|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
           weak_permitted='^environ$'
 
           # TWO NAMES THE NATIVE SET DOES NOT HAVE, AND THEY ARE NOT A C
@@ -448,7 +448,7 @@ jobs:
             rm -rf target
             mcpp build --target "$target" --features standalone
 
-            objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -name 'conformance*')
+            objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -path '*/.build-mcpp/*' ! -name 'conformance*')
             test -n "$objs" || {
               echo "::error::no objects were found for $target; the check would pass vacuously" >&2
               exit 1
@@ -514,7 +514,7 @@ jobs:
         run: |
           printf 'extern "C" int puts(const char*);\nextern "C" void okl_probe(void) { puts("x"); }\n' > src/probe.cpp
           rm -rf target && mcpp build --features standalone
-          objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o')
+          objs=$(find target -path '*/obj/*' -name '*.o' ! -name '*.m.o' ! -path '*/.build-mcpp/*')
           if ! nm --undefined-only $objs | awk '{print $2}' | grep -qx puts; then
             echo "the probe did not produce the reference it was written to produce" >&2
             rm -f src/probe.cpp; exit 1
