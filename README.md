@@ -5,11 +5,23 @@ for Linux, written on the kernel's own system-call interface.
 
 ```toml
 [dependencies]
-openkal = "0.27.0"
+openkal = "0.27.1"
 
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = "0.28.0"
+openkal-linux = "0.28.1"
 ```
+
+## What 0.28.1 adds (openkal 0.27.1)
+
+**`openkal.event`** (`src/event.cpp`): many sources in one wait, over epoll, an eventfd and a
+program's pidfd. The operation the caller submitted --- a read into its buffer, a write, a receive, an
+accept, the wait for a program's end --- is performed inside the caller's own `kal_event_wait` once
+epoll reports its descriptor, so nothing watches between two waits; a write on a pipe moves at most
+`PIPE_BUF` bytes, which a pipe reported writable has room for, and a socket's is sent with
+`MSG_DONTWAIT`. A regular file, which epoll refuses, is performed at submission. Every resource is
+stated: pipes, both shapes of connection, files, terminals, and a program's end where the kernel
+gives its descriptor (Linux 5.3). Releasing a source (`kal_close`) completes what is submitted upon it
+with `kal_err_closed`.
 
 ## What 0.28.0 changes (openkal 0.27)
 
