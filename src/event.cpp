@@ -12,11 +12,13 @@
 // epoll is everywhere this implementation runs, and the interface does not change if io_uring
 // is added beneath it.
 //
-// WHAT IS PERFORMED NEVER BLOCKS. A read after readiness returns what is there. A write is one
-// call: `sendto' with MSG_DONTWAIT on a socket, at most PIPE_BUF bytes on a pipe --- the room a
-// pipe reported writable is guaranteed to have --- so a write completes with how much it moved,
-// as clause 7.24 states. A regular file is never reported by epoll (EPERM at registration): its
-// operation is performed at submission, which a disk read is in every environment.
+// WHAT IS PERFORMED NEVER BLOCKS. A read after readiness returns what is there. A write moves
+// what the descriptor has room for at each report --- `sendto' with MSG_DONTWAIT on a socket until
+// it would wait, at most PIPE_BUF bytes on a pipe, the room a pipe reported writable is guaranteed
+// to have --- and keeps its place, so it completes once with the whole buffer or with the
+// condition that stopped it, as kal_stream_write does (clauses 7.4, 7.24). A regular file is never
+// reported by epoll (EPERM at registration): its operation is performed at submission, which a
+// disk transfer is in every environment.
 //
 // RELEASING A SOURCE CANCELS WHAT IS SUBMITTED UPON IT (clause 7.24, item 1): kal_close calls
 // `okl::event_forget' with the descriptor before closing it, which removes it from every queue
@@ -44,9 +46,11 @@ struct op {
     kal_u64       tag = 0;
     int           fd = -1;        // the descriptor reported: the stream's, the socket's, the pidfd
     bool          own = false;    // the pidfd, opened for this operation
+    bool          file = false;   // a regular file: performed whole at submission
     kal_uintptr   word = 0;       // the handle as the caller gave it
     void*         buf = nullptr;
     kal_uintptr   len = 0;
+    kal_uintptr   moved = 0;      // a write's progress: what earlier reports moved
     kal_message*  msg = nullptr;
 };
 
@@ -146,17 +150,30 @@ void perform(queue* q, op& o) {
             break;
         }
         case op_kind::write: {
-            okl_long r;
-            do r = okl::sys(okl::nr_sendto, o.fd, reinterpret_cast<okl_long>(o.buf), static_cast<okl_long>(o.len),
-                            okl::msg_dontwait | okl::msg_nosignal, 0, 0);
-            while (okl::interrupted(r));
-            if (r == -okl::e_notsock) {
-                const kal_uintptr n = o.len < kPipeBuf ? o.len : kPipeBuf;
-                do r = okl::sys(okl::nr_write, o.fd, reinterpret_cast<okl_long>(o.buf), static_cast<okl_long>(n));
+            // What the descriptor has room for now; the rest at its next report (clause 7.4: the
+            // whole buffer, or the condition that prevented it).
+            okl_long r = 0;
+            while (o.moved < o.len) {
+                const auto* from = static_cast<const char*>(o.buf) + o.moved;
+                const kal_uintptr want = o.len - o.moved;
+                do r = okl::sys(okl::nr_sendto, o.fd, reinterpret_cast<okl_long>(from), static_cast<okl_long>(want),
+                                okl::msg_dontwait | okl::msg_nosignal, 0, 0);
                 while (okl::interrupted(r));
+                if (r == -okl::e_notsock) {
+                    // A pipe or a file: one write a report guarantees room for, then the next report.
+                    const kal_uintptr n = want < kPipeBuf ? want : kPipeBuf;
+                    do r = okl::sys(okl::nr_write, o.fd, reinterpret_cast<okl_long>(from), static_cast<okl_long>(n));
+                    while (okl::interrupted(r));
+                    if (okl::failed(r)) break;
+                    o.moved += static_cast<kal_uintptr>(r);
+                    if (o.moved < o.len && !o.file) return;   // the rest at the next report
+                    continue;
+                }
+                if (okl::failed(r)) break;
+                o.moved += static_cast<kal_uintptr>(r);
             }
-            if (r == -okl::e_again) return;   // reported writable and full again: waits on
-            result = okl::failed(r) ? -okl::translate(r) : static_cast<kal_intptr>(r);
+            if (r == -okl::e_again) return;   // full again: waits on with its place kept
+            result = okl::failed(r) ? -okl::translate(r) : static_cast<kal_intptr>(o.len);
             break;
         }
         case op_kind::recv: {
@@ -220,10 +237,7 @@ int submit(kal_event qh, op o) {
     if (r == -okl::e_perm) {
         // A regular file: epoll never reports it, and its transfer does not wait for anything
         // another program does. Performed now; its completion waits for the next wait.
-        q->ops[slot].used = false;
-        op now_op = o;
-        now_op.used = true;
-        q->ops[slot] = now_op;
+        q->ops[slot].file = true;
         perform(q, q->ops[slot]);
         spin_unlock(q->lock);
         ring(q);
