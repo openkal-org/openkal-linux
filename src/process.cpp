@@ -2268,3 +2268,17 @@ int kal_process_job_retire(kal_job job, const char* reference, kal_uintptr lengt
     return kal_process_job_observe(job,reference,length,state);
 }
 }
+
+// THE DESCRIPTOR A STARTED PROGRAM'S END IS WAITED UPON WITH (openkal.event, 0.27.1): the kernel's
+// descriptor for it (pidfd, Linux 5.3), the caller's to close. Only a program this one started is
+// waited for (kal_process_wait); another is kal_err_invalid, a kernel without the descriptor
+// kal_err_not_supported.
+namespace okl {
+int process_pidfd(kal_process h) {
+    if (h.h == 0 || handle_kind(h) != kind_child) return -kal_err_invalid;
+    const okl_long fd = okl::sys(okl::nr_pidfd_open, handle_pid(h), 0);
+    if (fd == -okl::e_nosys) return -kal_err_not_supported;
+    if (okl::failed(fd)) return -okl::translate(fd);
+    return static_cast<int>(fd);
+}
+}
