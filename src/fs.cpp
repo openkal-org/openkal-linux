@@ -1020,6 +1020,35 @@ static int lock_range(kal_file f, kal_u64 start, kal_u64 len,
     return okl::translate(r);
 }
 
+// THE WHOLE FILE IS ALSO LOCKED IN THE FAMILY THIS KERNEL'S OTHER PROGRAMS USE.
+//
+// This kernel keeps two families of file lock and neither excludes the other:
+// the record locks above, and `flock', which locks the whole file. Measured:
+// while one process held `flock' upon a file, another took an exclusive
+// open-file record lock upon the whole of it, and the reverse. Programs that
+// serialise upon a lock file use `flock' almost without exception, so an
+// openkal program holding the whole file by the record lock alone shared it
+// with every such program: a tool run as an image and the same tool built for
+// this kernel each held "the" lock of one directory at once.
+//
+// So a lock over the whole file is taken in both families. The record lock
+// first: it is openkal's own, the one that excludes every range another
+// `kal_file' holds, and a lock over the whole file and a range of it are one
+// question to openkal however this kernel files them. `flock' second, which
+// excludes the programs that use it. Both are held by the open file
+// description, so the two never refuse each other, and both end with it.
+// `flock' alone would have answered those programs and lost the first
+// property, and with it every record lock a C library above this line takes
+// over the whole file (`fcntl' with a length of zero arrives here as this
+// same call).
+static okl_long flock_whole(int fd, okl_long op) {
+    okl_long r;
+    do {
+        r = okl::sys(okl::nr_flock, fd, op);
+    } while (okl::interrupted(r));
+    return r;
+}
+
 int kal_fs_lock(kal_file f, kal_u64 start, kal_u64 len, kal_uintptr mode) {
     const bool shared    = (mode & KAL_LOCK_SHARED)    != 0;
     const bool exclusive = (mode & KAL_LOCK_EXCLUSIVE) != 0;
@@ -1027,14 +1056,36 @@ int kal_fs_lock(kal_file f, kal_u64 start, kal_u64 len, kal_uintptr mode) {
     // both asked for something no environment has, and one that asked for
     // neither did not say what it wanted.
     if (shared == exclusive) return kal_err_invalid;
-    return lock_range(f, start, len,
-                      shared ? okl::lock_read : okl::lock_write,
-                      (mode & KAL_LOCK_WAIT) != 0);
+    const bool wait = (mode & KAL_LOCK_WAIT) != 0;
+    const int rc = lock_range(f, start, len, shared ? okl::lock_read : okl::lock_write, wait);
+    if (rc != kal_ok || start != 0 || len != 0) return rc;
+
+    const okl_long r = flock_whole(okl::unpack(f.h), (shared ? okl::lock_sh : okl::lock_ex)
+                                                     | (wait ? 0 : okl::lock_nb));
+    if (!okl::failed(r)) return kal_ok;
+    // Another program holds the whole file by `flock': the record lock is given
+    // back and the caller holds nothing. A conversion refused here has already
+    // lost the earlier `flock', which this kernel removes before it asks for the
+    // new one, so keeping the record lock would be a lock half of the machine
+    // does not see.
+    if (-r == okl::e_again) {
+        lock_range(f, 0, 0, okl::lock_unlock, false);
+        return kal_err_again;
+    }
+    // Any other refusal is a volume or a confinement in which this program
+    // cannot take `flock' at all. The record lock still excludes every openkal
+    // program, which is all this call answered before the second family was
+    // added, and refusing the lock outright would take that away as well.
+    return kal_ok;
 }
 
 int kal_fs_unlock(kal_file f, kal_u64 start, kal_u64 len) {
     // Never waits: releasing is not a request another holder can block.
-    return lock_range(f, start, len, okl::lock_unlock, false);
+    const int rc = lock_range(f, start, len, okl::lock_unlock, false);
+    // The whole-file `flock' goes with the lock over the whole file; releasing
+    // one the file does not hold is no change.
+    if (rc == kal_ok && start == 0 && len == 0) flock_whole(okl::unpack(f.h), okl::lock_un);
+    return rc;
 }
 
 // --- how much the volume holds ----------------------------------------------

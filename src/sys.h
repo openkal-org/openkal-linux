@@ -100,7 +100,7 @@ enum : okl_long {
     nr_readv = 19, nr_writev = 20, nr_sched_yield = 24, nr_nanosleep = 35,
     nr_getpid = 39, nr_clone = 56, nr_execve = 59, nr_exit = 60, nr_wait4 = 61,
     nr_kill = 62, nr_ftruncate = 77, nr_getcwd = 79, nr_fsync = 74,
-    nr_fcntl = 72, nr_prctl = 157, nr_sched_getaffinity = 204, nr_getppid = 110,
+    nr_fcntl = 72, nr_flock = 73, nr_prctl = 157, nr_sched_getaffinity = 204, nr_getppid = 110,
     nr_arch_prctl = 158, nr_gettid = 186, nr_futex = 202,
     nr_getdents64 = 217, nr_set_tid_address = 218, nr_clock_gettime = 228,
     nr_clock_getres = 229, nr_exit_group = 231, nr_tgkill = 234,
@@ -281,7 +281,7 @@ enum : okl_long {
 #endif
     nr_clone = 220, nr_execve = 221, nr_wait4 = 260,
     nr_dup3 = 24, nr_execveat = 281,
-    nr_close_range = 436, nr_prlimit64 = 261, nr_dup2 = -1, nr_fcntl = 25,
+    nr_close_range = 436, nr_prlimit64 = 261, nr_dup2 = -1, nr_fcntl = 25, nr_flock = 32,
     nr_prctl = 167, nr_sched_getaffinity = 123, nr_getppid = 173,
     nr_arch_prctl = -1, nr_utimensat = 88, nr_symlinkat = 36, nr_linkat = 37, nr_fstatfs = 44,
     nr_getrandom = 278, nr_sched_setscheduler = 119,
@@ -391,6 +391,7 @@ enum : okl_long {
     nr_getpid = 20, nr_clone = 120, nr_execve = 11, nr_exit = 1, nr_wait4 = 114,
     nr_kill = 37, nr_ftruncate = -1, nr_getcwd = 183, nr_fsync = 118,
     nr_fcntl = 221 /* fcntl64: the record locks' positions are sixty-four bits */,
+    nr_flock = 143,
     nr_prctl = 172, nr_sched_getaffinity = 242, nr_getppid = 64,
     nr_arch_prctl = -1, nr_gettid = 224, nr_futex = 422,
     nr_getdents64 = 220, nr_set_tid_address = 258, nr_clock_gettime = 403,
@@ -518,6 +519,10 @@ enum : okl_long {
     // A lock's kind, and where a range begins.
     lock_read = 0, lock_write = 1, lock_unlock = 2,
     seek_set = 0,
+
+    // `flock''s operations: this kernel's other family of file lock, which
+    // locks the whole file (see `kal_fs_lock').
+    lock_sh = 1, lock_ex = 2, lock_nb = 4, lock_un = 8,
 
     // "End this context when the one that started it ends", which is what
     // binding a started program's lifetime is expressed as here.

@@ -2,6 +2,17 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.2 changes (openkal 0.27.1)
+
+**A lock over the whole file excludes the programs that use `flock`** (`src/fs.cpp`). Linux keeps two
+families of file lock, the record locks and `flock`, and neither excludes the other; `kal_fs_lock`
+took the open-file record lock alone, so an openkal program and a program locking the same file by
+`flock` both held it. A lock whose start and length are zero now takes the record lock and then
+`flock`, both held by the open file description, and `kal_fs_unlock` over the whole file releases
+both. A range is the record lock's alone, as before. When another program holds `flock`, the
+record lock is given back and the call answers `kal_err_again`; a volume or a confinement where
+`flock` cannot be taken keeps the record lock alone.
+
 ## What 0.28.1 adds (openkal 0.27.1)
 
 **`openkal.event`** (`src/event.cpp`): many sources in one wait, over epoll, an eventfd and a
