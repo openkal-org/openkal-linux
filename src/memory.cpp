@@ -148,37 +148,126 @@ bool read_meminfo(okl_u64& total, okl_u64& available) {
     return true;
 }
 
-// The limit of the cgroup-v2 group this program is in, and its use; false
-// where there is none (`max', no unified hierarchy, or it cannot be read).
-bool group_limit(okl_u64& limit, okl_u64& used) {
-    char cg[1024];
-    const okl_uptr n = read_small("/proc/self/cgroup", cg, sizeof cg);
-    if (n == 0) return false;
-    // The unified hierarchy's line: `0::<path>'.
-    const char* path = nullptr;
-    for (const char* p = cg; *p; ) {
-        if (p[0] == '0' && p[1] == ':' && p[2] == ':') { path = p + 3; break; }
+// The number a control file starts with; false for `max', and for a file that is absent or
+// cannot be read.
+bool number_file(const char* path, okl_u64& out) {
+    char b[64];
+    if (read_small(path, b, sizeof b) == 0 || b[0] < '0' || b[0] > '9') return false;
+    okl_u64 v = 0;
+    for (const char* q = b; *q >= '0' && *q <= '9'; ++q) v = v * 10 + static_cast<okl_u64>(*q - '0');
+    out = v;
+    return true;
+}
+
+// The number after `key' in a control file of `key value' lines (memory.stat); false where it
+// is absent.
+bool stat_field(const char* b, const char* key, okl_u64& out) {
+    for (const char* p = b; *p; ) {
+        const char* k = key; const char* q = p;
+        while (*k && *q == *k) { ++q; ++k; }
+        if (*k == '\0' && *q == ' ') {
+            ++q;
+            okl_u64 v = 0; bool any = false;
+            while (*q >= '0' && *q <= '9') { v = v * 10 + static_cast<okl_u64>(*q++ - '0'); any = true; }
+            out = v;
+            return any;
+        }
         while (*p && *p != '\n') ++p;
         if (*p) ++p;
     }
-    if (!path) return false;
-    char file[1200] = "/sys/fs/cgroup";
-    okl_uptr o = 14;
-    for (const char* p = path; *p && *p != '\n' && o + 20 < sizeof file; ++p) file[o++] = *p;
-    if (o > 0 && file[o - 1] == '/') --o;
-    auto value = [&](const char* leaf, okl_u64& out) {
-        okl_uptr k = o;
-        for (const char* l = leaf; *l && k + 1 < sizeof file; ++l) file[k++] = *l;
-        file[k] = '\0';
-        char b[64];
-        if (read_small(file, b, sizeof b) == 0 || b[0] < '0' || b[0] > '9') return false;
-        okl_u64 v = 0;
-        for (const char* q = b; *q >= '0' && *q <= '9'; ++q) v = v * 10 + static_cast<okl_u64>(*q - '0');
-        out = v;
+    return false;
+}
+
+// The path of `controller''s hierarchy this program is in, from /proc/self/cgroup: the unified
+// hierarchy's line `0::<path>' (controller null), or a v1 line `<n>:<list>:<path>' whose list
+// names it. Copied into `out' without its newline; false where there is none.
+bool group_path(const char* cg, const char* controller, char* out, okl_uptr cap) {
+    for (const char* p = cg; *p; ) {
+        const char* line = p;
+        while (*p && *p != '\n') ++p;
+        const char* after = p;
+        if (*p) ++p;
+        const char* c1 = line;
+        while (c1 < after && *c1 != ':') ++c1;
+        if (c1 == after) continue;
+        const char* c2 = c1 + 1;
+        while (c2 < after && *c2 != ':') ++c2;
+        if (c2 == after) continue;
+        bool match = false;
+        if (!controller) {
+            match = c1 - line == 1 && line[0] == '0' && c2 == c1 + 1;
+        } else {
+            for (const char* w = c1 + 1; w < c2; ) {
+                const char* e = w;
+                while (e < c2 && *e != ',') ++e;
+                const char* k = controller; const char* q = w;
+                while (*k && q < e && *q == *k) { ++q; ++k; }
+                if (*k == '\0' && q == e) match = true;
+                w = e < c2 ? e + 1 : e;
+            }
+        }
+        if (!match) continue;
+        okl_uptr o = 0;
+        for (const char* q = c2 + 1; q < after && o + 1 < cap; ++q) out[o++] = *q;
+        while (o > 0 && out[o - 1] == '/') --o;
+        out[o] = '\0';
         return true;
+    }
+    return false;
+}
+
+// What the program's control groups allow it, and what it holds of that (0.28.3; mcpp design
+// 2026-12-21 §5.1, the definition mcpplibs.os 0.4.18 gives): the least limit of its group and
+// each ancestor (unified hierarchy: `memory.max' and `memory.high'; v1: the hierarchical limit,
+// which already takes the ancestors), and the memory the group holds less its inactive file
+// cache, which the kernel takes back before it refuses the group. False where no group limits.
+bool group_allowance(okl_u64& limit, okl_u64& held) {
+    char cg[2048];
+    if (read_small("/proc/self/cgroup", cg, sizeof cg) == 0) return false;
+    char path[1024];
+    char file[1200];
+    auto at = [&](const char* root, const char* rel, okl_uptr relLen, const char* leaf) {
+        okl_uptr o = 0;
+        for (const char* q = root; *q && o + 1 < sizeof file; ++q) file[o++] = *q;
+        for (okl_uptr i = 0; i < relLen && o + 1 < sizeof file; ++i) file[o++] = rel[i];
+        for (const char* q = leaf; *q && o + 1 < sizeof file; ++q) file[o++] = *q;
+        file[o] = '\0';
+        return static_cast<const char*>(file);
     };
-    if (!value("/memory.max", limit)) return false;
-    if (!value("/memory.current", used)) used = 0;
+    okl_uptr len = 0;
+    bool limited = false;
+    okl_u64 current = 0, inactive = 0;
+    char stat[4096];
+    if (group_path(cg, nullptr, path, sizeof path)) {
+        while (path[len]) ++len;
+        // The group and each ancestor, from the root down: a level is a prefix ending before a `/'.
+        for (okl_uptr end = 0; end <= len; ++end) {
+            if (end != len && path[end] != '/') continue;
+            static const char* const kLimits[] = {"/memory.max", "/memory.high"};
+            for (const char* leaf : kLimits) {
+                okl_u64 v = 0;
+                if (number_file(at("/sys/fs/cgroup", path, end, leaf), v) && (!limited || v < limit)) {
+                    limit = v;
+                    limited = true;
+                }
+            }
+        }
+        if (!limited) return false;
+        if (!number_file(at("/sys/fs/cgroup", path, len, "/memory.current"), current)) current = 0;
+        if (read_small(at("/sys/fs/cgroup", path, len, "/memory.stat"), stat, sizeof stat) == 0
+            || !stat_field(stat, "inactive_file", inactive))
+            inactive = 0;
+    } else if (group_path(cg, "memory", path, sizeof path)) {
+        while (path[len]) ++len;
+        if (read_small(at("/sys/fs/cgroup/memory", path, len, "/memory.stat"), stat, sizeof stat) == 0
+            || !stat_field(stat, "hierarchical_memory_limit", limit))
+            return false;
+        if (!number_file(at("/sys/fs/cgroup/memory", path, len, "/memory.usage_in_bytes"), current)) current = 0;
+        if (!stat_field(stat, "total_inactive_file", inactive)) inactive = 0;
+    } else {
+        return false;
+    }
+    held = current > inactive ? current - inactive : 0;
     return true;
 }
 
@@ -268,10 +357,11 @@ kal_uintptr kal_memory_granularity(void) {
     return page != 0 ? static_cast<kal_uintptr>(page) : kPage;
 }
 
-// WHAT THE ENVIRONMENT CAN GIVE (0.23): the machine's memory and what the
-// kernel estimates it can give without taking any from another program
-// (MemTotal, MemAvailable), each bounded by the limit of the control group the
-// program is in, and what that group already uses.
+// WHAT THE ENVIRONMENT CAN GIVE (0.23; 0.28.3): the machine's memory and what
+// the kernel estimates it can give without taking any from another program
+// (MemTotal, MemAvailable), each bounded by what the program's control groups
+// allow it (group_allowance): the least limit, and that limit less what the
+// group holds beyond its reclaimable file cache.
 int kal_memory_info(kal_memory_status* out) {
     if (out == nullptr || out->self_size < 2 * sizeof(kal_u32)) return kal_err_invalid;
     const kal_u32 self = out->self_size;
@@ -279,10 +369,10 @@ int kal_memory_info(kal_memory_status* out) {
     v.self_size = self;
     okl_u64 total = 0, available = 0;
     if (read_meminfo(total, available)) v.present = KAL_MSTATUS_TOTAL | KAL_MSTATUS_AVAILABLE;
-    okl_u64 limit = 0, used = 0;
-    if (group_limit(limit, used)) {
+    okl_u64 limit = 0, held = 0;
+    if (group_allowance(limit, held)) {
         if (limit < total || total == 0) total = limit;
-        const okl_u64 room = limit > used ? limit - used : 0;
+        const okl_u64 room = limit > held ? limit - held : 0;
         if (room < available || !(v.present & KAL_MSTATUS_AVAILABLE)) available = room;
         v.present = KAL_MSTATUS_TOTAL | KAL_MSTATUS_AVAILABLE;
     }

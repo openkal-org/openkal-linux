@@ -2,6 +2,18 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.3 changes (openkal 0.27.1)
+
+**The memory a program is told is what its control groups allow it** (`src/memory.cpp`,
+`kal_memory_info`). The total was bounded by the `memory.max` of the program's own group, and what
+can be given now by that limit less the group's whole use. The total is now the least limit of the
+group and each ancestor: on the unified hierarchy `memory.max` and `memory.high` at every level, on
+v1 the hierarchical limit; and what can be given now is that limit less what the group holds beyond
+its inactive file cache, which the kernel takes back before it refuses the group, so a group that
+has read a large tree is not told it has no room. The definition is the one mcpplibs.os 0.4.18 gives
+natively and in an image (mcpp design 2026-12-21 §5.1). A machine whose groups set no limit is told
+`MemTotal` and `MemAvailable`, as before.
+
 ## What 0.28.2 changes (openkal 0.27.1)
 
 **A lock over the whole file excludes the programs that use `flock`** (`src/fs.cpp`). Linux keeps two
