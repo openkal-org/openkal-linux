@@ -9,12 +9,12 @@ built above it.
 openkal = "^0.27.1"
 
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = "^0.28.3"
+openkal-linux = "^0.28.4"
 ```
 
 | | |
 |---|---|
-| Release | 0.28.3, for openkal 0.27.1 |
+| Release | 0.28.4, for openkal 0.27.1 |
 | Interfaces | every interface of `SURFACE.txt`, `openkal.event` (epoll, eventfd, pidfd) and `openkal.secret` (the Secret Service) among them |
 | Architectures | `x86_64`, `aarch64`, `i386` |
 | Dependencies | none at run time: the kernel's calling convention and layouts are in `src/sys.h` |

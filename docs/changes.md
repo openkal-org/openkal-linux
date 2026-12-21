@@ -2,6 +2,19 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.4 changes (openkal 0.27.1)
+
+**A network or cluster volume records whether a node may be started** (`src/fs.cpp`,
+`volume_props`). The volume's properties are read from the format the kernel reports, and a format
+outside the table was given the conservative set, which does not claim `KAL_FS_PROP_EXECUTABLE`:
+on NFS `kal_fs_set_executable_at` answered `kal_err_not_supported`, the enquiry left the property
+out, and a program copied onto the volume through a library that keeps the property (mcpplibs.os
+0.4.19 `copy_file`) was refused at its start. NFS, Ceph, Lustre, GPFS, GFS2, OCFS2 and eCryptfs
+keep the node's mode where it is stored, and now claim the property; their other answers are the
+conservative set's, as before. Measured on an NFSv3 export
+(`tests/a_network_volume_records_whether_a_node_may_be_started.cpp`, run in CI on a mount of the
+runner).
+
 ## What 0.28.3 changes (openkal 0.27.1)
 
 **The memory a program is told is what its control groups allow it** (`src/memory.cpp`,

@@ -218,6 +218,21 @@ jobs:
           # turn the others' permitted absence into a link failure.
           bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event
 
+      # A network volume for `a_network_volume_records_whether_a_node_may_be_started': an NFSv3
+      # export of this runner, mounted, and named to the test (0.28.4).
+      - name: An NFSv3 export of this machine, mounted
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq --no-install-recommends nfs-kernel-server nfs-common > /dev/null
+          sudo mkdir -p /srv/nfs /mnt/nfs
+          sudo chown "$(id -u):$(id -g)" /srv/nfs
+          echo "/srv/nfs 127.0.0.1(rw,sync,no_subtree_check,no_root_squash)" | sudo tee /etc/exports
+          sudo exportfs -ra
+          sudo systemctl restart nfs-kernel-server
+          sudo mount -t nfs -o vers=3,nolock 127.0.0.1:/srv/nfs /mnt/nfs
+          test "$(stat -f -c %T /mnt/nfs)" = nfs
+          echo "OPENKAL_TEST_NETWORK_VOLUME=/mnt/nfs" >> "$GITHUB_ENV"
+
       - name: Point at the specification's working tree
         run: |
           # run-conformance.sh has already done this; it is repeated because a
@@ -242,6 +257,10 @@ jobs:
             name="$(basename "$f" .cpp)"
             grep -q "^$name \.\.\. ok" tests.log || { echo "did not run or did not pass: $name" >&2; missing=1; }
           done
+          # The NFS mount above is what the network volume's test observes: a skip is a failure here.
+          if grep -q '^  skip a_network_volume_records_whether_a_node_may_be_started' tests.log; then
+            echo "skipped: a_network_volume_records_whether_a_node_may_be_started" >&2; missing=1
+          fi
           test "$missing" -eq 0
 
       - name: This package's test runs, kept for the report
