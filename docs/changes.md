@@ -2,6 +2,16 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.5 changes (openkal 0.27.1)
+
+**A network or cluster volume makes links and second names** (`src/fs.cpp`, `volume_props`). The
+formats 0.28.4 added --- NFS, Ceph, Lustre, GPFS, GFS2, OCFS2, eCryptfs --- now also claim
+`KAL_FS_PROP_LINKS`, `KAL_FS_PROP_MAKE_LINKS` and `KAL_FS_PROP_HARD_LINKS`, which the kernel performs
+there: `kal_fs_hard_link` answered `kal_err_not_supported` on NFS, where `linkat` makes the name, so
+a program above this implementation that publishes by a second name (an image's C library's `link`)
+was refused where the same program built for Linux was not. Measured on the NFSv3 export of CI
+(`a_network_volume_makes_links_and_second_names`).
+
 ## What 0.28.4 changes (openkal 0.27.1)
 
 **A network or cluster volume records whether a node may be started** (`src/fs.cpp`,
