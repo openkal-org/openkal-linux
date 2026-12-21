@@ -637,6 +637,13 @@ enum : okl_ulong {
     fs_squashfs  = 0x73717368,
     fs_erofs     = 0xE0F5E1E2,
     fs_hfsplus   = 0x482B,
+    fs_nfs       = 0x6969,
+    fs_ceph      = 0x00C36400,
+    fs_lustre    = 0x0BD00BD0,
+    fs_gpfs      = 0x47504653,
+    fs_gfs2      = 0x01161970,
+    fs_ocfs2     = 0x7461636F,
+    fs_ecryptfs  = 0xF15F,
 };
 
 // On i386 this record is not the kernel's: its `stat64' carries thirty-two bit
