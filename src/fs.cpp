@@ -272,17 +272,20 @@ kal_uintptr volume_props(int fd) {
         // volume's server (NFS), a cluster's metadata (Ceph, Lustre, GPFS,
         // GFS2, OCFS2), the volume an encrypting layer is stacked on
         // (eCryptfs). Whether a node may be started is recorded and `chmod'
-        // changes it, so the property is claimed (0.28.4). Unclaimed, a
-        // program copied onto NFS lost the property without an error and
-        // was refused at its start (mcpp's NFS home and project). Every other
-        // answer stays the conservative set's: NFS renames a held name rather
-        // than removing it, and where a server decides, the type does not
-        // tell whether names are case sensitive or a rename can refuse to
+        // changes it (0.28.4); a node may name another and a file take a
+        // second name, which `symlinkat' and `linkat' make (0.28.5).
+        // Unclaimed, a program copied onto NFS lost the property without an
+        // error and was refused at its start (mcpp's NFS home and project),
+        // and a second name was refused although the kernel makes one. Every
+        // other answer stays the conservative set's: NFS renames a held name
+        // rather than removing it, and where a server decides, the type does
+        // not tell whether names are case sensitive or a rename can refuse to
         // replace.
         case okl::fs_nfs:    case okl::fs_ceph:  case okl::fs_lustre:
         case okl::fs_gpfs:   case okl::fs_gfs2:  case okl::fs_ocfs2:
         case okl::fs_ecryptfs:
-            return conservative | KAL_FS_PROP_EXECUTABLE;
+            return conservative | KAL_FS_PROP_EXECUTABLE
+                 | KAL_FS_PROP_LINKS | KAL_FS_PROP_MAKE_LINKS | KAL_FS_PROP_HARD_LINKS;
 
         default:
             return conservative;

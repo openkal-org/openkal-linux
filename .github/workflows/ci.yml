@@ -257,9 +257,9 @@ jobs:
             name="$(basename "$f" .cpp)"
             grep -q "^$name \.\.\. ok" tests.log || { echo "did not run or did not pass: $name" >&2; missing=1; }
           done
-          # The NFS mount above is what the network volume's test observes: a skip is a failure here.
-          if grep -q '^  skip a_network_volume_records_whether_a_node_may_be_started' tests.log; then
-            echo "skipped: a_network_volume_records_whether_a_node_may_be_started" >&2; missing=1
+          # The NFS mount above is what the network volume's cases observe: a skip is a failure here.
+          if grep -q '^  skip a_network_volume' tests.log; then
+            grep '^  skip a_network_volume' tests.log >&2; missing=1
           fi
           test "$missing" -eq 0
 
