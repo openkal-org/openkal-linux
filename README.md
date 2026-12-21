@@ -6,15 +6,15 @@ built above it.
 
 ```toml
 [dependencies]
-openkal = "^0.27.1"
+openkal = "^0.27.2"
 
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = "^0.28.5"
+openkal-linux = "^0.28.6"
 ```
 
 | | |
 |---|---|
-| Release | 0.28.5, for openkal 0.27.1 |
+| Release | 0.28.6, for openkal 0.27.2 |
 | Interfaces | every interface of `SURFACE.txt`, `openkal.event` (epoll, eventfd, pidfd) and `openkal.secret` (the Secret Service) among them |
 | Architectures | `x86_64`, `aarch64`, `i386` |
 | Dependencies | none at run time: the kernel's calling convention and layouts are in `src/sys.h` |

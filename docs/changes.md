@@ -2,6 +2,29 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.6 adds (openkal 0.27.2)
+
+**A started program off the network, and a unit's processor time** (`src/process.cpp`, clause 7.25).
+
+- `KAL_SPAWN_NO_NETWORK` installs a seccomp filter in the started image before `execve` (after
+  `no_new_privs`), inherited by every program it starts: `socket` is refused with `EACCES` for every
+  family but `AF_UNIX` (a named connection) and `AF_NETLINK`, so IPv4 and IPv6 of every kind, the
+  loopback included, and the families beneath or beside them (packet, vsock) are refused;
+  `io_uring_setup` is refused with `EPERM` (a ring makes sockets without the call) and i386's
+  `socketcall` with `EACCES`. The companion gate (i386 on x86_64, arm on aarch64, riscv32 on riscv64)
+  is filtered by its own numbers, x32 through the native one; a program entering by any other gate
+  is ended. `KAL_PROCESS_PROP_NO_NETWORK` is claimed where `SECCOMP_GET_ACTION_AVAIL` answers for
+  both actions; elsewhere the flag is `kal_err_not_supported`.
+- `kal_job_usage::cpu_ns` (`KAL_PROCESS_PROP_JOB_CPU`): the kernel accounts no process group, so the
+  time is each member's own and its collected children's (`/proc/<pid>/stat` 14 to 17), and the last
+  time seen of a member collected outside the unit (the program started here, collected at
+  `kal_close`, is seen once more as it is), from the unit's first usage or limit; it never
+  decreases.
+- `KAL_JOB_LIMIT_PROCESSOR`: supervised beside the memory ceiling, looked at again after the time
+  left over twice the processors (10 to 500 ms), the whole unit ended with `KAL_TERMINATED_LIMIT`.
+
+The suite of openkal 0.27.2 with `full,optional`: 472 held, 0 did not hold.
+
 ## What 0.28.5 changes (openkal 0.27.1)
 
 **A network or cluster volume makes links and second names** (`src/fs.cpp`, `volume_props`). The
