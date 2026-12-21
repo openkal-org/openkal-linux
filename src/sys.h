@@ -36,6 +36,8 @@ using okl_u64   = unsigned long long;
 using okl_i64   = long long;
 using okl_u32   = unsigned;
 using okl_i32   = int;
+using okl_u16   = unsigned short;
+using okl_u8    = unsigned char;
 using okl_uptr  = __UINTPTR_TYPE__;
 
 namespace okl {
@@ -148,6 +150,8 @@ enum : okl_long {
     nr_landlock_restrict_self = 446, nr_sysinfo = 99,
     // openkal 0.26.2: the user a session bus authenticates (openkal.secret).
     nr_getuid = 102,
+    // openkal 0.27.2: a started program off the network
+    nr_seccomp = 317, nr_io_uring_setup = 425,
 };
 
 #elif defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
@@ -320,6 +324,8 @@ enum : okl_long {
     nr_landlock_create_ruleset = 444, nr_landlock_add_rule = 445,
     nr_landlock_restrict_self = 446, nr_sysinfo = 179,
     nr_getuid = 174,
+    // openkal 0.27.2: a started program off the network
+    nr_seccomp = 277, nr_io_uring_setup = 425,
 #if defined(__riscv)
     // Only here: the instruction cache made to observe the data path's writes
     // (arch/riscv/include/uapi/asm/unistd.h, __NR_arch_specific_syscall + 15).
@@ -426,6 +432,8 @@ enum : okl_long {
     nr_landlock_restrict_self = 446, nr_sysinfo = 116,
     // `getuid32': the call of this name here is the sixteen-bit one.
     nr_getuid = 199,
+    // openkal 0.27.2: a started program off the network
+    nr_seccomp = 354, nr_io_uring_setup = 425,
     // Only here: the forms the functions below reach, and the thread pointer's
     // segment.
     nr_llseek = 140, nr_mmap2 = 192, nr_ftruncate64 = 194, nr_pread64_32 = 180,
