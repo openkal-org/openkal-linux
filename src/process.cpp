@@ -12,6 +12,7 @@ namespace okl { okl_long clone_on_stack(int (*fn)(void*), void* stack, int flags
 namespace okl {
 int child_outcome(okl_long pid, bool block, int* status, int* terminated, bool& ended);
 void job_forget(okl_long unit);
+void job_collecting(okl_long pid);
 bool child_memory(okl_long pid, bool ended, okl_u64& now, okl_u64& peak);
 bool child_cpu(okl_long pid, okl_u64& ns);
 bool child_faults(okl_long pid, okl_u64& minor, okl_u64& major);
@@ -630,6 +631,128 @@ okl_long confine_to(const okl_u32* rights, kal_uintptr g, int base, const char* 
     return why;
 }
 
+// --- off the network (0.27.2): a filter of the started program's calls --------
+//
+// THE KERNEL REFUSES THE STARTED PROGRAM, AND EVERY PROGRAM IT STARTS, A SOCKET
+// OF ANY FAMILY BUT THE LOCAL ONES. A seccomp filter, installed in the started
+// image before it is replaced, is inherited across `execve' and by every
+// program it starts, and cannot be removed: `socket' succeeds for AF_UNIX (a
+// named connection, clause 7.22) and AF_NETLINK (the kernel's own interfaces,
+// which reach no other machine) and is refused with EACCES for every other
+// family --- IPv4 and IPv6 of every kind, the loopback included, and the
+// families that reach a network beneath or beside them (packet, vsock, ...),
+// and any family a later kernel adds. Two ways around the call are closed as
+// well: `io_uring_setup' (a ring makes sockets without the call) is refused
+// with EPERM, as a container's default filter refuses it, and on i386
+// `socketcall' (which multiplexes every socket call behind one number) with
+// EACCES; a C library of the last ten years calls `socket' itself there.
+//
+// A PROGRAM OF ANOTHER ARCHITECTURE. A filter sees the calls of the gate they
+// came through: an x86_64 kernel runs i386 programs (numbered as i386), an
+// aarch64 kernel arm ones, and x32 programs come through the native gate with
+// a bit set in the number, which the filter clears. Those two companions are
+// filtered by their own numbers; a program reaching the kernel any other way
+// is ended, since what it could reach is not known.
+//
+// `no_new_privs' first, which a filter requires of a program without the
+// capability to install one regardless; a set-user program started beneath it
+// runs without its owner's rights (as beneath CONFINE).
+struct bpf_instruction { okl_u16 code; okl_u8 jt, jf; okl_u32 k; };
+struct bpf_program { okl_u16 length; const bpf_instruction* filter; };
+struct call_numbers { okl_u32 arch, mask, socket, socketcall; };
+
+constexpr okl_u32 kNoCall = 0xffffffffu;   // a number no gate takes
+#if defined(__x86_64__)
+constexpr call_numbers kNative{ 0xc000003eu, 0xbfffffffu, 41, kNoCall };
+constexpr call_numbers kCompanion{ 0x40000003u, 0xffffffffu, 359, 102 };   // i386
+#elif defined(__aarch64__)
+constexpr call_numbers kNative{ 0xc00000b7u, 0xffffffffu, 198, kNoCall };
+constexpr call_numbers kCompanion{ 0x40000028u, 0xffffffffu, 281, kNoCall };   // arm
+#elif defined(__riscv)
+constexpr call_numbers kNative{ 0xc00000f3u, 0xffffffffu, 198, kNoCall };
+constexpr call_numbers kCompanion{ 0x400000f3u, 0xffffffffu, 198, kNoCall };   // riscv32
+#elif defined(__i386__)
+constexpr call_numbers kNative{ 0x40000003u, 0xffffffffu, 359, 102 };
+constexpr call_numbers kCompanion{ 0, 0xffffffffu, kNoCall, kNoCall };         // none
+#endif
+
+constexpr okl_u32 kAllow = 0x7fff0000u, kKill = 0x80000000u /* KILL_PROCESS */;
+constexpr okl_u32 kRefuseAccess = 0x00050000u | 13 /* EACCES */;
+constexpr okl_u32 kRefusePermission = 0x00050000u | 1 /* EPERM */;
+// The low word of the first argument, the family: seccomp_data's args begin at
+// byte 16, and the kernel compares as many bits as the instruction loads.
+constexpr okl_u32 kFamilyAt = __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ? 16 : 20;
+
+// Instructions: load a word, compare and branch, and with a constant, return.
+constexpr okl_u16 kLoad = 0x20, kEqual = 0x15, kAnd = 0x54, kReturn = 0x06;
+
+// The program, its branches counted from the instruction after each:
+//    0     the architecture
+//    1     native?                      no: 8
+//    2-7   the native gate's calls
+//    8     the companion?               no: 15
+//    9-14  the companion gate's calls
+//   15     end the program
+//   16-18  `socket': a local family?    yes: 20
+//   19     refuse (EACCES)
+//   20     allow
+//   21     refuse (EPERM)
+constexpr int kFamily = 16, kRefuseAccessAt = 19, kAllowAt = 20, kRefusePermissionAt = 21;
+
+constexpr void gate(bpf_instruction* p, int at, const call_numbers& c) {
+    p[at + 0] = { kLoad, 0, 0, 0 };            // the call's number
+    p[at + 1] = { kAnd, 0, 0, c.mask };
+    p[at + 2] = { kEqual, static_cast<okl_u8>(kFamily - (at + 3)), 0, c.socket };
+    p[at + 3] = { kEqual, static_cast<okl_u8>(kRefuseAccessAt - (at + 4)), 0, c.socketcall };
+    p[at + 4] = { kEqual, static_cast<okl_u8>(kRefusePermissionAt - (at + 5)), 0, 425 /* io_uring_setup */ };
+    p[at + 5] = { kReturn, 0, 0, kAllow };
+}
+
+struct network_filter { bpf_instruction at[22]; };
+constexpr network_filter make_network_filter() {
+    network_filter f{};
+    f.at[0] = { kLoad, 0, 0, 4 };              // seccomp_data.arch
+    f.at[1] = { kEqual, 0, 6, kNative.arch };
+    gate(f.at, 2, kNative);
+    f.at[8] = { kEqual, 0, 6, kCompanion.arch };
+    gate(f.at, 9, kCompanion);
+    f.at[15] = { kReturn, 0, 0, kKill };
+    f.at[16] = { kLoad, 0, 0, kFamilyAt };
+    f.at[17] = { kEqual, static_cast<okl_u8>(kAllowAt - 18), 0, 1 /* AF_UNIX */ };
+    f.at[18] = { kEqual, static_cast<okl_u8>(kAllowAt - 19), 0, 16 /* AF_NETLINK */ };
+    f.at[19] = { kReturn, 0, 0, kRefuseAccess };
+    f.at[20] = { kReturn, 0, 0, kAllow };
+    f.at[21] = { kReturn, 0, 0, kRefusePermission };
+    return f;
+}
+constexpr network_filter kNetworkFilter = make_network_filter();
+
+// Whether this kernel takes such a filter: the two actions it returns are
+// asked for (SECCOMP_GET_ACTION_AVAIL, from 4.14, as is ending a program), so
+// that a kernel without them, or a sandbox that refuses the call, is not
+// claimed for.
+bool network_filter_available() {
+    static int known = -1;
+    int value = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (value < 0) {
+        okl_u32 errno_action = 0x00050000u, kill_action = kKill;
+        value = !okl::failed(okl::sys(okl::nr_seccomp, 2, 0, reinterpret_cast<okl_long>(&errno_action)))
+             && !okl::failed(okl::sys(okl::nr_seccomp, 2, 0, reinterpret_cast<okl_long>(&kill_action)));
+        __atomic_store_n(&known, value, __ATOMIC_RELEASE);
+    }
+    return value == 1;
+}
+
+// In the started image, before it is replaced. Zero, or the kernel's negated
+// reason.
+okl_long hold_off_the_network() {
+    okl::sys(okl::nr_prctl, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0, 0, 0);
+    const bpf_program program{ static_cast<okl_u16>(sizeof kNetworkFilter.at / sizeof kNetworkFilter.at[0]),
+                               kNetworkFilter.at };
+    const okl_long r = okl::sys(okl::nr_seccomp, 1 /* SET_MODE_FILTER */, 0, reinterpret_cast<okl_long>(&program));
+    return okl::failed(r) ? r : 0;
+}
+
 struct start_plan {
     const kal_spawn*       how;
     const okl::terminated* name;
@@ -649,6 +772,7 @@ struct start_plan {
     bool                   foreground; // 0.26.3: the unit takes the terminal's foreground
     bool                   no_terminal;// 0.26.3: a session of its own, no controlling terminal
     okl_long               group;      // 0.26.3: the caller's process group
+    bool                   no_network; // 0.27.2: held off the network by a filter
 };
 
 constexpr okl_uptr kStartStack = 64 * 1024;
@@ -827,6 +951,16 @@ int start_image(void* arg) {
         }
     }
 
+    // OFF THE NETWORK (0.27.2), from the first instruction, as a confinement
+    // is: a filter that could not be installed is a start that failed.
+    if (plan.no_network) {
+        if (const okl_long why = hold_off_the_network()) {
+            report.say(why);
+            okl::sys(okl::nr_exit_group, 127);
+            for (;;) { }
+        }
+    }
+
     // The caller's mask, which the program is started with, once nothing of
     // the caller's can be entered here any more (above).
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(plan.mask), 0,
@@ -967,8 +1101,11 @@ int kal_process_spawn(const kal_spawn* how,
     constexpr kal_uintptr preferences = KAL_SPAWN_RESOURCES_BALANCED | KAL_SPAWN_RESOURCES_PERFORMANCE
                                       | KAL_SPAWN_RESOURCES_ECONOMY;
     if (how->flags & ~(KAL_SPAWN_BOUND_LIFETIME | nulls | preferences | KAL_SPAWN_CONFINE
-                       | KAL_SPAWN_FOREGROUND | KAL_SPAWN_NO_TERMINAL))
+                       | KAL_SPAWN_FOREGROUND | KAL_SPAWN_NO_TERMINAL | KAL_SPAWN_NO_NETWORK))
         return kal_err_not_supported;
+    // OFF THE NETWORK (0.27.2), refused where this kernel takes no filter.
+    const bool no_network = (how->flags & KAL_SPAWN_NO_NETWORK) != 0;
+    if (no_network && !network_filter_available()) return kal_err_not_supported;
     // THE TERMINAL'S FOREGROUND AND NONE AT ALL (0.26.3, clauses 7.20 and 7.21).
     const bool foreground = (how->flags & KAL_SPAWN_FOREGROUND) != 0;
     const bool no_terminal = (how->flags & KAL_SPAWN_NO_TERMINAL) != 0;
@@ -1105,7 +1242,7 @@ int kal_process_spawn(const kal_spawn* how,
     const start_plan plan{ how, &p, granted, b, w, in, ou, er, &args, &envs, &report, resolved,
                            named, use_name, unit, bind, join, mine, &caller_mask,
                            &carry, confine, grant_rights, foreground, no_terminal,
-                           okl::sys(okl::nr_getpgid, 0) };
+                           okl::sys(okl::nr_getpgid, 0), no_network };
     const okl_long stack = okl::mmap( 0, static_cast<okl_long>(kStartStack),
                                     okl::prot_read | okl::prot_write,
                                     okl::map_private | okl::map_anonymous, -1, 0);
@@ -1303,6 +1440,7 @@ void okl_process_close(kal_process h) {
     // A started program that has ended is collected now, which `kal_process_wait'
     // did not do (0.21); one still running continues, as before.
     if (handle_kind(h) == kind_child && h.h != 0) {
+        okl::job_collecting(handle_pid(h));
         alignas(8) unsigned char info[128] = {};
         okl_long r;
         do r = okl::sys(okl::nr_waitid, 1 /* P_PID */, handle_pid(h), reinterpret_cast<okl_long>(info),
@@ -1759,6 +1897,8 @@ kal_uintptr okl_process_props(void) {
          | KAL_PROCESS_PROP_BOUND_LIFETIME
          | KAL_PROCESS_PROP_JOB | KAL_PROCESS_PROP_JOB_USAGE
          | KAL_PROCESS_PROP_JOB_LIMIT_SUPERVISED
+         | KAL_PROCESS_PROP_JOB_CPU
+         | (network_filter_available() ? KAL_PROCESS_PROP_NO_NETWORK : 0u)
          | KAL_PROCESS_PROP_NULL_STREAMS
          | KAL_PROCESS_PROP_FOREGROUND | KAL_PROCESS_PROP_NO_TERMINAL
          | (landlock_abi() >= kConfinementAbi ? KAL_PROCESS_PROP_CONFINE : 0u)
@@ -1889,12 +2029,15 @@ bool ended_usage(okl_long pid, k_rusage& ru, bool& written) {
     return si_pid != 0;
 }
 
-// --- the units this program limited -----------------------------------------
+// --- the units this program limited or asked about ---------------------------
 
 struct limited {
     okl_long unit;          // the group's identifier; 0 for a free row
     okl_u64  limit;         // bytes; 0 for none
     int      ended;         // the supervisor ended it for its limit
+    okl_u64  processor;     // 0.27.2: nanoseconds of the unit's time; 0 for none
+    okl_u64  departed;      // 0.27.2: the time of its programs collected outside it
+    okl_u64  reported;      // 0.27.2: the most it was ever reported to have used
 };
 constexpr int kLimited = 64;
 limited g_limited[kLimited];
@@ -1907,12 +2050,43 @@ limited* row_of(okl_long unit) {
     return nullptr;
 }
 
+bool holds_a_limit(const limited& r) { return r.unit != 0 && (r.limit != 0 || r.processor != 0) && !r.ended; }
+
+// --- what a unit's programs used (0.27.2) ---------------------------------------
+//
+// THE KERNEL ACCOUNTS NO PROCESS GROUP, so a unit's time is summed from its
+// programs: each one's own time and the time of the programs it collected
+// (/proc/<pid>/stat fields 14 to 17, in clock ticks), which is where a program
+// that ended inside the unit goes --- its parent, a member, collects it and
+// takes its time. A program collected by one outside the unit (the program
+// this one started, collected here; one whose parent ended, collected by the
+// system) takes its time out of every member's record, so the last time each
+// was seen is kept, and the time of one that is gone without a member as its
+// parent is kept as the unit's. Observations begin with the first question of
+// the unit's use or the first limit placed on it; a program that both started
+// and was collected outside the unit between two observations is not seen.
+// A program collected here is seen once more as it is collected
+// (okl_process_close).
+struct seen {
+    okl_long unit, pid, parent;
+    okl_u64  start, total;  // the start (field 22), and the time it was last seen with
+    int      present;
+};
+constexpr int kSeen = 256;
+seen g_seen[kSeen];
+
+struct member { okl_long pid, parent; okl_u64 start, total; };
+constexpr int kMembersHeld = 128;
+
 // --- the programs of a unit -----------------------------------------------------
 
-// Every program whose group is `unit', with its resident memory summed.
-// Returns how many there are.
-kal_u32 members_of(okl_long unit, okl_u64& memory) {
+// Every program whose group is `unit', with its resident memory and its time
+// (its own and its collected children's) summed. Returns how many there are;
+// the first `capacity' are listed.
+kal_u32 members_of(okl_long unit, okl_u64& memory, okl_u64& time, member* listed, int capacity, int& count_listed) {
     memory = 0;
+    time = 0;
+    count_listed = 0;
     kal_u32 count = 0;
     const okl_long dir = okl::openat( okl::at_fdcwd, reinterpret_cast<okl_long>("/proc"),
                                   okl::o_rdonly | okl::o_directory | okl::o_cloexec, 0);
@@ -1943,11 +2117,90 @@ kal_u32 members_of(okl_long unit, okl_u64& memory) {
             bool rok = false;
             const okl_u64 rss = stat_number(b, len, 24, rok);
             if (rok) memory += rss * page;
+            okl_u64 ticks = 0;
+            for (int field = 14; field <= 17; ++field) {
+                bool tok = false;
+                const okl_u64 v = stat_number(b, len, field, tok);
+                if (tok) ticks += v;
+            }
+            const okl_u64 total = ticks_to_ns(ticks);
+            time += total;
+            if (count_listed < capacity) {
+                bool pok = false, sok = false;
+                member& m = listed[count_listed];
+                m.pid = pid;
+                m.parent = static_cast<okl_long>(stat_number(b, len, 4, pok));
+                m.start = stat_number(b, len, 22, sok);
+                m.total = total;
+                if (pok && sok) ++count_listed;
+            }
             ++count;
         }
     }
     okl::sys(okl::nr_close, dir);
     return count;
+}
+
+// A unit's memory and time now. Where the unit has a row (it was asked about
+// or limited), the programs seen are reconciled with the last observation and
+// the time is the row's: what the programs hold, what left the unit, and never
+// less than it was reported to be.
+kal_u32 observe_unit(okl_long unit, okl_u64& memory, okl_u64& time) {
+    member listed[kMembersHeld];
+    int count_listed = 0;
+    const kal_u32 n = members_of(unit, memory, time, listed, kMembersHeld, count_listed);
+    lock_limited();
+    limited* r = row_of(unit);
+    if (r != nullptr) {
+        for (auto& e : g_seen) if (e.unit == unit) e.present = 0;
+        for (int i = 0; i < count_listed; ++i) {
+            const member& m = listed[i];
+            seen* e = nullptr;
+            seen* free_slot = nullptr;
+            for (auto& candidate : g_seen) {
+                if (candidate.unit == unit && candidate.pid == m.pid && candidate.start == m.start) { e = &candidate; break; }
+                if (candidate.unit == 0 && free_slot == nullptr) free_slot = &candidate;
+            }
+            if (e == nullptr && free_slot != nullptr) {
+                e = free_slot;
+                *e = seen{ unit, m.pid, 0, m.start, 0, 0 };
+            }
+            if (e == nullptr) continue;   // the table is full: this one's end is not followed
+            e->parent = m.parent;
+            if (m.total > e->total) e->total = m.total;
+            e->present = 1;
+        }
+        // Gone: into a member's record if a member was its parent, otherwise
+        // out of the unit, with the time it was last seen with. Where more
+        // programs were found than listed, one not listed may be there still,
+        // so nothing is taken as gone.
+        const bool whole = static_cast<kal_u32>(count_listed) == n;
+        for (auto& e : g_seen) {
+            if (e.unit != unit || e.present) continue;
+            if (!whole) { e.present = 1; continue; }
+            bool into_a_member = false;
+            for (int i = 0; i < count_listed && !into_a_member; ++i) into_a_member = listed[i].pid == e.parent;
+            if (!into_a_member) r->departed += e.total;
+            e = seen{};
+        }
+        time += r->departed;
+        if (time < r->reported) time = r->reported;
+        r->reported = time;
+    }
+    unlock_limited();
+    return n;
+}
+
+// The row for a unit, made if it has none. False where the table is full.
+bool keep_row(okl_long unit) {
+    lock_limited();
+    limited* r = row_of(unit);
+    if (r == nullptr) {
+        r = row_of(0);
+        if (r != nullptr) *r = limited{ unit, 0, 0, 0, 0, 0 };
+    }
+    unlock_limited();
+    return r != nullptr;
 }
 
 // --- the supervisor -------------------------------------------------------------
@@ -1956,18 +2209,19 @@ int g_supervising = 0;
 
 void supervise(void*) {
     for (;;) {
-        okl_u64 worst = 0;   // the largest use, in thousandths of its limit
+        okl_u64 worst = 0;   // the largest memory use, in thousandths of its limit
+        okl_u64 wait_ns = 500000000;
         bool any = false;
         for (int i = 0; i < kLimited; ++i) {
             lock_limited();
             const limited r = g_limited[i];
             unlock_limited();
-            if (r.unit == 0 || r.limit == 0 || r.ended) continue;
+            if (!holds_a_limit(r)) continue;
             any = true;
-            okl_u64 memory = 0;
-            const kal_u32 n = members_of(r.unit, memory);
+            okl_u64 memory = 0, time = 0;
+            const kal_u32 n = observe_unit(r.unit, memory, time);
             if (n == 0) continue;
-            if (memory > r.limit) {
+            if ((r.limit != 0 && memory > r.limit) || (r.processor != 0 && time > r.processor)) {
                 // Marked before it is ended, so that a wait that returns
                 // because of the end already finds why.
                 lock_limited();
@@ -1976,8 +2230,19 @@ void supervise(void*) {
                 okl::sys(okl::nr_kill, -r.unit, 9 /* SIGKILL */);
                 continue;
             }
-            const okl_u64 share = memory * 1000 / r.limit;
-            if (share > worst) worst = share;
+            if (r.limit != 0) {
+                const okl_u64 share = memory * 1000 / r.limit;
+                if (share > worst) worst = share;
+            }
+            // TIME IS SPENT AT A RATE THE PROCESSORS BOUND: a unit with every
+            // processor busy can use the time left in the left time over their
+            // number, so it is looked at again after half of that.
+            if (r.processor != 0) {
+                kal_uintptr processors = kal_task_parallelism();
+                if (processors == 0) processors = 1;
+                const okl_u64 within = (r.processor - time) / (2 * processors);
+                if (within < wait_ns) wait_ns = within;
+            }
         }
         if (!any) {
             __atomic_store_n(&g_supervising, 0, __ATOMIC_RELEASE);
@@ -1985,13 +2250,15 @@ void supervise(void*) {
             // a supervisor still running and started none.
             lock_limited();
             bool again = false;
-            for (const auto& r : g_limited) if (r.unit && r.limit && !r.ended) again = true;
+            for (const auto& r : g_limited) if (holds_a_limit(r)) again = true;
             unlock_limited();
             if (!again || __atomic_exchange_n(&g_supervising, 1, __ATOMIC_ACQ_REL)) return;
             continue;
         }
-        const okl_i64 ms = worst < 500 ? 500 : worst < 800 ? 200 : 100;
-        okl::ktimespec ts{ 0, ms * 1000000 };
+        const okl_u64 memory_ns = (worst < 500 ? 500 : worst < 800 ? 200 : 100) * 1000000ull;
+        if (memory_ns < wait_ns) wait_ns = memory_ns;
+        if (wait_ns < 10000000) wait_ns = 10000000;
+        okl::ktimespec ts{ static_cast<okl_i64>(wait_ns / 1000000000ull), static_cast<okl_i64>(wait_ns % 1000000000ull) };
         okl::nanosleep(&ts, nullptr);
     }
 }
@@ -2019,7 +2286,22 @@ namespace okl {
 void job_forget(okl_long unit) {
     lock_limited();
     if (limited* r = row_of(unit)) *r = limited{};
+    for (auto& e : g_seen) if (e.unit == unit) e = seen{};
     unlock_limited();
+}
+
+// A started program about to be collected here is seen once more, with all the
+// time it used, if its unit is followed (0.27.2): once collected, its time is
+// in no record the unit's programs have.
+void job_collecting(okl_long pid) {
+    const okl_long group = okl::sys(okl::nr_getpgid, pid);
+    if (okl::failed(group)) return;
+    lock_limited();
+    const bool followed = row_of(group) != nullptr;
+    unlock_limited();
+    if (!followed) return;
+    okl_u64 memory = 0, time = 0;
+    observe_unit(group, memory, time);
 }
 
 bool child_memory(okl_long pid, bool ended, okl_u64& now, okl_u64& peak) {
@@ -2092,16 +2374,21 @@ int kal_process_job_usage(kal_job j, kal_job_usage* out) {
     kal_job_usage v{};
     v.self_size = out->self_size;
     okl_u64 memory = 0;
-    v.members = members_of(unit, memory);
+    // Asked about, the unit is followed from now on: its programs' time is kept
+    // as they leave it (0.27.2).
+    keep_row(unit);
+    okl_u64 time = 0;
+    v.members = observe_unit(unit, memory, time);
     if (v.members == 0) return kal_err_invalid;
     v.memory_bytes = memory;
+    v.cpu_ns = time;
     const kal_u32 n = out->self_size < sizeof v ? out->self_size : static_cast<kal_u32>(sizeof v);
     okl::copy(reinterpret_cast<char*>(out), reinterpret_cast<const char*>(&v), n);
     return kal_ok;
 }
 
 int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
-    if (kind != KAL_JOB_LIMIT_MEMORY) return kal_err_invalid;
+    if (kind != KAL_JOB_LIMIT_MEMORY && kind != KAL_JOB_LIMIT_PROCESSOR) return kal_err_invalid;
     if (j.h == 0) return kal_err_invalid;
     const okl_long unit = static_cast<okl_long>(j.h);
 
@@ -2109,8 +2396,9 @@ int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
     limited* r = row_of(unit);
     if (r == nullptr && value != 0) r = row_of(0);
     if (r == nullptr) { unlock_limited(); return value == 0 ? kal_ok : kal_err_no_memory; }
-    if (r->unit == 0) *r = limited{ unit, 0, 0 };
-    r->limit = value;
+    if (r->unit == 0) *r = limited{ unit, 0, 0, 0, 0, 0 };
+    if (kind == KAL_JOB_LIMIT_MEMORY) r->limit = value;
+    else r->processor = value;
     unlock_limited();
 
     if (value != 0 && !__atomic_exchange_n(&g_supervising, 1, __ATOMIC_ACQ_REL)) {
