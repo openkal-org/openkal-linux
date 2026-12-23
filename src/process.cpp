@@ -1096,6 +1096,16 @@ int start_image(void* arg) {
     //
     // A name that cannot be opened is reported exactly as one that cannot be
     // started is, through the same pipe.
+    //
+    // THE NAME BENEATH THE BASE IS ASKED FOR FIRST (0.28.7). The kernel tells a
+    // program how it was found (AT_EXECFN): through a descriptor for its own file
+    // that is `/dev/fd/<n>', and one that is several programs in one compares the
+    // last part with the name it is called by. The coreutils of Ubuntu 26.04 ended
+    // with "Requested utility `21' does not match executable name", whatever they
+    // were started for. Asked for by its name beneath the base, a program is told
+    // `/dev/fd/<n>/<name>'. The base closes with the replacement (`lift'), so a
+    // program that needs an interpreter is refused with ENOENT here as well, and
+    // goes the way stated above.
     if (use_name) {
         const okl_long why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
                                       reinterpret_cast<okl_long>(args.slots),
@@ -1104,28 +1114,29 @@ int start_image(void* arg) {
         okl::sys(okl::nr_exit_group, 127);
         for (;;) { }
     }
-    okl_long exe = okl::openat( base, reinterpret_cast<okl_long>(p.buf),
-                            okl::o_path | okl::o_cloexec, 0);
-    if (okl::failed(exe)) {
-        report.say(exe);
-        okl::sys(okl::nr_exit_group, 127);
-        for (;;) { }
-    }
-    if (exe < top) exe = lift(exe);
-
-    auto start = [&] {
-        return okl::sys(okl::nr_execveat, exe, reinterpret_cast<okl_long>(""),
+    auto start = [&](okl_long at, const char* name, okl_long flags) {
+        return okl::sys(okl::nr_execveat, at, reinterpret_cast<okl_long>(name),
                         reinterpret_cast<okl_long>(args.slots),
-                        reinterpret_cast<okl_long>(envs.slots), okl::at_empty_path);
+                        reinterpret_cast<okl_long>(envs.slots), flags);
     };
-    okl_long why = start();
-    if (why == -okl::e_noent && named && same_file(exe, resolved))
-        why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
-                       reinterpret_cast<okl_long>(args.slots),
-                       reinterpret_cast<okl_long>(envs.slots));
+    okl_long why = start(base, p.buf, 0);
     if (why == -okl::e_noent) {
-        okl::sys(okl::nr_fcntl, exe, okl::f_setfd, 0);
-        why = start();
+        okl_long exe = okl::openat( base, reinterpret_cast<okl_long>(p.buf),
+                                okl::o_path | okl::o_cloexec, 0);
+        if (okl::failed(exe)) {
+            report.say(exe);
+            okl::sys(okl::nr_exit_group, 127);
+            for (;;) { }
+        }
+        if (exe < top) exe = lift(exe);
+        if (named && same_file(exe, resolved))
+            why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
+                           reinterpret_cast<okl_long>(args.slots),
+                           reinterpret_cast<okl_long>(envs.slots));
+        if (why == -okl::e_noent) {
+            okl::sys(okl::nr_fcntl, exe, okl::f_setfd, 0);
+            why = start(exe, "", okl::at_empty_path);
+        }
     }
     if (why == -okl::e_nosys && named)
         why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),

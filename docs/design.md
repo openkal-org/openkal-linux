@@ -237,11 +237,14 @@ else.** Clause 7.13. Every source is first moved above the positions being
 filled, so that placing one cannot overwrite another; everything above the
 grants is then marked to close on replacement, including what the calling
 program itself inherited (`close_range`, from Linux 5.11; `/proc/self/fd` or the
-descriptor limit before it). The program is started through a descriptor for its
-own file with `O_CLOEXEC`, and only a program that needs an interpreter --- a
-`#!` script, or a `binfmt_misc` binary --- keeps that descriptor: the kernel
-refuses such a program with `ENOENT` before the point of no return, and the start
-is repeated with the flag cleared. Such a script observes `$0` as `/dev/fd/<n>`.
+descriptor limit before it). The program is started by its name beneath the
+directory it was asked for in, whose descriptor closes, and is told
+`/dev/fd/<n>/<name>` as the name it was found by (`AT_EXECFN`). A program that needs
+an interpreter --- a `#!` script, or a `binfmt_misc` binary --- is refused with
+`ENOENT` before the point of no return, since the interpreter could not open that
+name, and is started by its absolute name where that reaches the same file. Only
+where it does not is the program started through a descriptor for its own file, which
+it keeps; such a script observes `$0` as `/dev/fd/<n>`.
 
 **Granted directories are named in the environment.** A grant arrives as a
 descriptor at 3 and upward, and its name in the variable

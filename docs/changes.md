@@ -25,8 +25,11 @@ Corrected:
 - A rename that needs a copy (`EXDEV`: another volume, or a directory of what lies below in one whose
   changes are kept apart) is `kal_err_not_supported`; it was reported as a failure of the device.
 - A message whose handles find no room, received through a queue, no longer waits for the queue's own lock.
+- A program is told its own name (`AT_EXECFN`), `/dev/fd/<n>/<name>`; it was told `/dev/fd/<n>`. One that is several
+  programs in one compares the last part with the name it is called by: every coreutils program of Ubuntu 26.04
+  ended with "Requested utility `21' does not match executable name" (openxlings/xlings#788).
 
-The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 585 held, 0 did not
+The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 605 held, 0 did not
 hold (Linux 6.8).
 
 ## What 0.28.6 adds (openkal 0.27.2)
