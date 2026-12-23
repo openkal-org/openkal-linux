@@ -12,6 +12,7 @@
 //
 // A NETWORK OF ITS OWN (clause 7.28) is the loopback. A KEPT UNIT (clause 7.26) is a control group: a program
 // that left its group and session is listed, paused, limited and ended with it.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -418,11 +419,12 @@ UTest units{"a_kept_unit_holds_what_left_its_group_and_session", [] {
         taker.unit = &small;
         taker.flags = kal::process::keep_unit_flag.bits;
         kal_process p{};
-        expect(taker.start("sleep 0.3; exec python3 -c 'b = bytearray(1 << 30); print(len(b))'", p, mine) == kal_ok);
+        expect(taker.start("sleep 0.3; exec python3 -c 'b = [b\"x\" * (1 << 24) for i in range(32)]; print(len(b))'", p, mine) == kal_ok);
         expect(kal_process_job_limit(small, kal::process::limit_memory, 128u << 20) == kal_ok) << "a limit is placed";
         kal_process_wait(p, &st, &te);
-        char b[16];
-        expect(te == kal::process::terminated_limit && kal_stream_read(mine, b, sizeof b) == 0) << "a unit that exceeds it is ended for it (" << te << ")";
+        char b[256];
+        const kal_intptr n_said = kal_stream_read(mine, b, sizeof b);
+        expect(te == kal::process::terminated_limit && n_said == 0) << "a unit that exceeds it is ended for it, and has not finished (" << te << ", " << st << "): " << std::string(b, n_said > 0 ? static_cast<std::size_t>(n_said) : 0);
         kal::process::close_pipe(mine);
         kal::process::close(p);
         kal::process::close(small);
