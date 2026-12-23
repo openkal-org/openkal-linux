@@ -25,8 +25,8 @@ which no ordinary operation leaves. It is made in one of two places:
 | list | `cgroup.procs` of the group and of those beneath it |
 | pause, resume | `cgroup.freeze`; the answer comes when the kernel says that all have stopped |
 | end | `cgroup.kill` |
-| use | `cpu.stat`, and `memory.current` without the file cache |
-| memory limit | supervised as for every unit, and `memory.max` with `memory.oom.group` where the group has the controller |
+| use | `cpu.stat`; `memory.current` without the file cache, and what was moved to swap |
+| memory limit | supervised as for every unit; where the group has the controller also `memory.max`, no swap, and `memory.oom.group` |
 | carry in a message | the descriptor of its directory |
 
 A process group is formed beside it, so the terminal's foreground and its signals are as before.

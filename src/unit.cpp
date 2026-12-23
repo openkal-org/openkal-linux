@@ -549,14 +549,15 @@ bool usage(kal_uintptr word, kal_u32& programs, okl_u64& memory, okl_u64& proces
     if (value_of(dir, "cpu.stat", "usage_usec", microseconds)) processor = microseconds * 1000;
     // WHAT THE PROGRAMS HOLD, not what the kernel keeps for them of files they read:
     // that is given back before a ceiling is reached, and would count a build's
-    // sources against it.
-    okl_u64 current = 0, file = 0, shared = 0;
+    // sources against it. What was moved to the disk to make room they hold still.
+    okl_u64 current = 0, file = 0, shared = 0, moved = 0;
     memory = 0;
     if (value_of(dir, "memory.current", "", current)) {
         value_of(dir, "memory.stat", "file", file);
         value_of(dir, "memory.stat", "shmem", shared);
+        value_of(dir, "memory.swap.current", "", moved);
         const okl_u64 given_back = file > shared ? file - shared : 0;
-        memory = current > given_back ? current - given_back : 0;
+        memory = (current > given_back ? current - given_back : 0) + moved;
         return true;
     }
     // No account is kept of this group: what each program holds, summed.
@@ -574,6 +575,9 @@ bool usage(kal_uintptr word, kal_u32& programs, okl_u64& memory, okl_u64& proces
     return true;
 }
 
+// A UNIT WITH A CEILING USES NO SWAP. With it the kernel keeps the unit's resident part at the
+// ceiling and moves the rest to the disk, so a unit of any size goes on, slowly, and
+// nothing says that it exceeded what it was given.
 void ceiling(kal_uintptr word, okl_u64 bytes) {
     const int dir = directory(word);
     if (dir < 0) return;
@@ -581,6 +585,7 @@ void ceiling(kal_uintptr word, okl_u64 bytes) {
     text v(value, sizeof value);
     if (bytes == 0) v << "max"; else v << bytes;
     write_text(dir, "memory.oom.group", "1");   // the unit ends whole (process.h)
+    write_text(dir, "memory.swap.max", bytes == 0 ? "max" : "0");
     if (failed(write_text(dir, "memory.max", value)) || bytes == 0) return;
     const okl_long fd = openat(dir, as("memory.events"), o_rdonly | o_cloexec);
     if (failed(fd)) return;
