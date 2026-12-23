@@ -6,10 +6,13 @@
 # for these rows where the C library and the C++ runtime of this family are built for them
 # (openkal-platform).
 #
-#   tools/arch-check.sh i386|riscv64 [LLVM_BIN]     # default: the llvm payload mcpp installed
+#   tools/arch-check.sh i386|riscv64|x86_64|aarch64 [LLVM_BIN]     # default: the llvm payload mcpp installed
+#
+# KEEP=<file> leaves the program there. A program this implementation is the whole environment of is
+# also the helper a start may need (src/view.h), so CI installs it as one.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-arch="${1:?usage: tools/arch-check.sh i386|riscv64 [LLVM_BIN]}"
+arch="${1:?usage: tools/arch-check.sh i386|riscv64|x86_64|aarch64 [LLVM_BIN]}"
 spec="${OPENKAL_INCLUDE:-}"
 llvm="${2:-$(ls -d "${MCPP_HOME:-$HOME/.mcpp}"/registry/data/xpkgs/xim-x-llvm/*/bin 2>/dev/null | sort -V | tail -1)}"
 [ -x "$llvm/clang++" ] || { echo "no clang++ in '$llvm'" >&2; exit 2; }
@@ -25,6 +28,8 @@ case "$arch" in
              emulation=elf64lriscv
              run=("${QEMU_RISCV64:-qemu-riscv64}")
              command -v "${run[0]}" > /dev/null || { echo "no ${run[0]} to run a riscv64 program" >&2; exit 2; } ;;
+    x86_64)  target=(--target=x86_64-linux-musl); emulation=elf_x86_64; run=() ;;
+    aarch64) target=(--target=aarch64-linux-musl); emulation=aarch64linux; run=() ;;
     *)       echo "unknown architecture '$arch'" >&2; exit 2 ;;
 esac
 out="$(mktemp -d)"
@@ -36,3 +41,4 @@ for f in "$here"/src/*.cpp "$here"/tests/arch/runs.cpp; do
 done
 "$llvm/ld.lld" -m "$emulation" -static -e _start -o "$out/runs" "$out"/*.o
 ( cd "$out" && "${run[@]}" ./runs )
+[ -z "${KEEP:-}" ] || cp "$out/runs" "$KEEP"

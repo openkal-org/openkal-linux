@@ -83,16 +83,18 @@ int kal_conn_adopt(kal_stream s, kal_uintptr shape, kal_conn* out) {
     return kal_ok;
 }
 
-int kal_conn_send(kal_conn l, const kal_message* m, kal_uintptr* sent) {
+int kal_conn_send(kal_conn l, const kal_message* m, kal_uintptr* sent) { return okl_conn_send(l, m, sent, true); }
+
+int okl_conn_send(kal_conn l, const kal_message* m, kal_uintptr* sent, bool wait) {
     if (m == nullptr || sent == nullptr || m->size < sizeof(kal_message)) return kal_err_invalid;
     const int fd = okl::unpack(l.h);
     if (fd < 0) return kal_err_invalid;
     if (okl_is_message_conn(fd)) {
-        const int e = okl_channel_send(l, m->bytes, m->len, m->handles, m->count);
+        const int e = okl_channel_send(l, m->bytes, m->len, m->handles, m->count, wait);
         *sent = e == kal_ok ? m->len : 0;
         return e;
     }
-    return okl_stream_send(fd, m->bytes, m->len, m->handles, m->count, sent);
+    return okl_stream_send(fd, m->bytes, m->len, m->handles, m->count, sent, wait);
 }
 
 int kal_conn_recv(kal_conn l, kal_message* m) {

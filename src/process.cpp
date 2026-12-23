@@ -1,13 +1,14 @@
 #include "sys.h"
 #include "handle.h"
 #include "rights.h"
+#include "apart.h"
+#include "unit.h"
+#include "view.h"
 #include <openkal/process.h>
 #include <openkal/memory.h>
 #include <openkal/task.h>
 
 namespace okl { extern char** g_envp; extern bool g_pipe_started_ignored; okl_ulong auxval(okl_ulong key); }
-// The transfer to a function on a stack of its own (task.cpp).
-namespace okl { okl_long clone_on_stack(int (*fn)(void*), void* stack, int flags, void* arg); }
 // Defined with what a unit uses, below (0.21).
 namespace okl {
 int child_outcome(okl_long pid, bool block, int* status, int* terminated, bool& ended);
@@ -133,6 +134,9 @@ void close_on_exec_from(okl_long from) {
 // program that has more than one execution context may hold a lock no context
 // in it will release.
 struct vector {
+    // Two places are kept free before the first: a start through the helper
+    // (view.cpp) names the helper and its order there.
+    static constexpr okl_uptr kFree = 2;
     char** slots = nullptr;
     char*  bytes = nullptr;
     okl_uptr slots_bytes = 0;
@@ -142,11 +146,12 @@ struct vector {
     bool build(const char** items, const kal_uintptr* lens, kal_uintptr n) {
         okl_uptr total = 0;
         for (kal_uintptr i = 0; i < n; ++i) total += lens[i] + 1;
-        slots_bytes = (n + 1) * sizeof(char*);
+        slots_bytes = (kFree + n + 1) * sizeof(char*);
         bytes_bytes = total == 0 ? 1 : total;
         slots = static_cast<char**>(kal_alloc(slots_bytes, alignof(char*)));
         bytes = static_cast<char*>(kal_alloc(bytes_bytes, 1));
         if (!slots || !bytes) { ok = false; return false; }
+        slots += kFree;
         okl_uptr at = 0;
         for (kal_uintptr i = 0; i < n; ++i) {
             okl::copy(bytes + at, items[i], lens[i]);
@@ -202,12 +207,13 @@ struct vector {
         if (c.any_rights) extra += kRightsLen + kPidDigits + c.rights_len + 1;
         const okl_uptr res_len = c.resources ? okl::length(c.resources) : 0;
         if (c.resources) extra += kResourcesLen + res_len + 1;
-        slots_bytes = (kept + (grants ? 1 : 0) + (c.any_rights ? 1 : 0) + (c.resources ? 1 : 0) + 1)
+        slots_bytes = (kFree + kept + (grants ? 1 : 0) + (c.any_rights ? 1 : 0) + (c.resources ? 1 : 0) + 1)
                     * sizeof(char*);
         bytes_bytes = total + extra == 0 ? 1 : total + extra;
         slots = static_cast<char**>(kal_alloc(slots_bytes, alignof(char*)));
         bytes = static_cast<char*>(kal_alloc(bytes_bytes, 1));
         if (!slots || !bytes) { ok = false; return false; }
+        slots += kFree;
         okl_uptr at = 0, k = 0;
         for (kal_uintptr i = 0; i < n; ++i) {
             if (left_out(items[i], lens[i])) continue;
@@ -267,7 +273,7 @@ struct vector {
     }
 
     ~vector() {
-        if (slots) kal_free(slots, slots_bytes, alignof(char*));
+        if (slots) kal_free(ok ? slots - kFree : slots, slots_bytes, alignof(char*));
         if (bytes) kal_free(bytes, bytes_bytes, 1);
     }
 };
@@ -341,21 +347,27 @@ struct exec_report {
     }
 
     // In this image. Zero when the replacement happened, otherwise the kernel's
-    // own negative value for why it did not.
-    okl_long heard() {
+    // own negative value for why it did not. A start with a view of its own
+    // (view.cpp) also says, as a positive value, which number the program has:
+    // it is not the image this one started.
+    okl_long heard(okl_long& program) {
         if (!armed) return 0;
         okl::sys(okl::nr_close, fd[1]);
         fd[1] = -1;
-        okl_long value = 0;
-        okl_long n;
-        // A transfer this short is not divided, but it can be interrupted.
-        do {
-            n = okl::sys(okl::nr_read, fd[0],
-                         reinterpret_cast<okl_long>(&value), sizeof value);
-        } while (n == -okl::e_intr);
+        okl_long why = 0;
+        for (;;) {
+            // A transfer this short is not divided, but it can be interrupted.
+            okl_long value = 0;
+            const okl_long n = okl::sys(okl::nr_read, fd[0],
+                                        reinterpret_cast<okl_long>(&value), sizeof value);
+            if (n == -okl::e_intr) continue;
+            if (n != static_cast<okl_long>(sizeof value)) break;
+            if (value > 0) program = value;
+            else if (why == 0) why = value;
+        }
         okl::sys(okl::nr_close, fd[0]);
         fd[0] = -1;
-        return (n == static_cast<okl_long>(sizeof value)) ? value : 0;
+        return why;
     }
 
 private:
@@ -591,7 +603,8 @@ okl_u64 handled_for(int abi) {
 }
 
 // In the started image, after the grants are placed and before it is
-// replaced. Returns zero, or the kernel's negated reason.
+// replaced. Returns zero, or the kernel's negated reason. A start whose grants are
+// found at their names is confined by them instead (view.cpp).
 okl_long confine_to(const okl_u32* rights, kal_uintptr g, int base, const char* program) {
     const int abi = landlock_abi();
     if (abi < kConfinementAbi) return -okl::e_nosys;
@@ -753,6 +766,74 @@ okl_long hold_off_the_network() {
     return okl::failed(r) ? r : 0;
 }
 
+}  // namespace
+
+extern "C++" {
+namespace okl::view {
+
+// THE LAST STEPS OF A START, taken by the image that becomes the program: the one the
+// caller started, or, where the program has a process space of its own, the one that
+// one started (view.cpp). `caller' is the caller's number where this image can see it.
+okl_long settle(okl_u32 flags, int report, okl_long caller, okl_u64 mask) {
+    // THE UNIT, ENTERED HERE AND NOT FROM THE PARENT: the parent's own
+    // `setpgid' on this child races the replacement below and loses once the
+    // program has been replaced. Zero means "your own", which is how a group
+    // comes into existence at all --- there is nothing to create beforehand,
+    // which is why the interface reports the identity rather than taking it.
+    //
+    // WITHOUT A CONTROLLING TERMINAL (openkal 0.26.3, clause 7.21): a session of
+    // its own, whose group is the program's own --- the new unit, when one was
+    // asked for, since joining one that exists was refused before the start.
+    if (flags & session) sys(nr_setsid);
+    else if (flags & group) sys(nr_setpgid, 0, 0);
+
+    // THE TERMINAL'S FOREGROUND, GIVEN TO THE UNIT BEFORE THE PROGRAM RUNS
+    // (openkal 0.26.3, clause 7.20): here, on the started side, because a program
+    // that touched the terminal before its starter gave the foreground would
+    // already be stopped. Every signal is held in this image, so setting the
+    // group from what is now the background is not stopped by SIGTTOU.
+    if (flags & front) {
+        const int own = static_cast<int>(sys(nr_getpgid, 0));
+        sys(nr_ioctl, 0, tiocspgrp, reinterpret_cast<okl_long>(&own));
+    }
+
+    // SIGPIPE AS THIS PROGRAM WAS STARTED WITH, not as this implementation
+    // set it for its own writes (env.cpp): an ignore would outlive `execve'.
+    if (flags & pipes) {
+        k_sigaction standard{};  // SIG_DFL
+        sys(nr_rt_sigaction, 13 /* SIGPIPE */, reinterpret_cast<okl_long>(&standard), 0, sizeof standard.mask);
+    }
+
+    if (flags & bound) {
+        // 9 is SIGKILL: the binding must not be something the started program
+        // can decline, because the caller asked for a program that does not
+        // outlive it and not for one that is invited not to.
+        sys(nr_prctl, pr_set_pdeathsig, 9, 0, 0, 0);
+        // The window: if the caller ended between the clone and the line above,
+        // the signal is already spent and this image would survive it. Where the
+        // caller cannot be seen from here, nobody is left to read the report.
+        kpollfd reader{ report, 0, 0 };
+        ktimespec at_once{ 0, 0 };
+        if (caller == 0) sys(nr_ppoll, reinterpret_cast<okl_long>(&reader), 1, reinterpret_cast<okl_long>(&at_once), 0, 0);
+        if (caller != 0 ? sys(nr_getppid) != caller : (reader.revents & 0x8 /* POLLERR */) != 0) sys(nr_exit_group, 127);
+    }
+
+    // OFF THE NETWORK (0.27.2), from the first instruction, as a confinement
+    // is: a filter that could not be installed is a start that failed.
+    if (flags & offline) if (const okl_long why = ::hold_off_the_network()) return why;
+
+    // The caller's mask, which the program is started with, once nothing of
+    // the caller's can be entered here any more (start_image).
+    const ksigset held = mask;
+    sys(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&held), 0, sizeof held);
+    return 0;
+}
+
+}  // namespace okl::view
+}  // extern "C++"
+
+namespace {
+
 struct start_plan {
     const kal_spawn*       how;
     const okl::terminated* name;
@@ -763,16 +844,19 @@ struct start_plan {
     const vector*          envs;
     const exec_report*     report;
     const char*            resolved;
-    bool                   named, use_name, unit, bind;
+    bool                   named, use_name;
     okl_long               join, mine;
     const okl::ksigset*    mask;
     const conveyance*      carry;      // 0.23: the records placed after the grants
     bool                   confine;    // 0.23: held to the grants by Landlock
     const okl_u32*         grant_rights;
     bool                   foreground; // 0.26.3: the unit takes the terminal's foreground
-    bool                   no_terminal;// 0.26.3: a session of its own, no controlling terminal
     okl_long               group;      // 0.26.3: the caller's process group
-    bool                   no_network; // 0.27.2: held off the network by a filter
+    okl_u32                last;       // what `settle' is told (view.h)
+    okl::unit::forming*    forming;    // 0.27.4: a kept unit, made by the started image
+    int                    into;       // 0.27.4: or the group of one that exists; -1
+    okl::view::order*      shown;      // 0.27.4: a view of its own; null for the caller's
+    char*                  stack;      // for the images such a start needs
 };
 
 constexpr okl_uptr kStartStack = 64 * 1024;
@@ -787,10 +871,10 @@ int start_image(void* arg) {
     const vector& args = *plan.args;
     const vector& envs = *plan.envs;
     const int b = plan.b, w = plan.w;
-    const okl_long in = plan.in, ou = plan.ou, er = plan.er, join = plan.join, mine = plan.mine;
-    const bool named = plan.named, use_name = plan.use_name, unit = plan.unit, bind = plan.bind;
+    const okl_long in = plan.in, ou = plan.ou, er = plan.er, join = plan.join;
+    const bool named = plan.named, use_name = plan.use_name;
     const char* const resolved = plan.resolved;
-    okl_long granted[16];
+    okl_long granted[okl::view::kMaxGrants];
     for (kal_uintptr i = 0; i < how->grant_count; ++i) granted[i] = plan.granted[i];
 
     // A HANDLER OF THE CALLER'S IS NOT ENTERED HERE: each request it handles
@@ -853,6 +937,11 @@ int start_image(void* arg) {
     const okl_long sou = (how->flags & KAL_SPAWN_NULL_OUT) ? device : ou != 0 ? lift(ou) : 0;
     const okl_long ser = (how->flags & KAL_SPAWN_NULL_ERR) ? device : er != 0 ? lift(er) : 0;
     for (kal_uintptr i = 0; i < how->grant_count; ++i) granted[i] = lift(granted[i]);
+    if (plan.shown != nullptr)
+        for (kal_uintptr i = 0; i < how->grant_count; ++i) {
+            okl::view::shown& g = plan.shown->grants[i];
+            if (g.user >= 0) { g.user = static_cast<int>(lift(g.user)); g.mount = static_cast<int>(lift(g.mount)); }
+        }
     okl_long records[16];
     for (kal_uintptr j = 0; j < carry.records; ++j) records[j] = lift(carry.record_src[j]);
     const okl_long base = lift(b);
@@ -874,6 +963,48 @@ int start_image(void* arg) {
     // sandbox is exactly what the sandbox was for.
     close_on_exec_from(top);
 
+    const auto must = [&](okl_long r) {
+        if (!okl::failed(r)) return;
+        report.say(r);
+        okl::sys(okl::nr_exit_group, 127);
+        for (;;) { }
+    };
+
+    // A UNIT THAT KEEPS ITS PROGRAMS (openkal 0.27.4, clause 7.26), entered by this
+    // image before it makes another, so that whatever comes of the start is in it.
+    if (plan.forming != nullptr) must(okl::unit::enter_new(*plan.forming));
+    else if (plan.into >= 0)     must(okl::unit::enter(plan.into));
+
+    // A UNIT THAT EXISTS is joined here: a group's number is of this process space.
+    // In a kept unit the group is only whom the terminal is given to, and may be
+    // gone while the unit is not.
+    if (join != 0 && okl::failed(okl::sys(okl::nr_setpgid, 0, join)) && plan.into >= 0) okl::sys(okl::nr_setpgid, 0, 0);
+
+    // Only a foreground the caller's group holds is passed on (`settle').
+    okl_u32 last = plan.last;
+    if (plan.foreground) {
+        int holder = 0;
+        if (!okl::failed(okl::sys(okl::nr_ioctl, 0, okl::tiocgpgrp, reinterpret_cast<okl_long>(&holder)))
+            && holder == static_cast<int>(plan.group))
+            last |= okl::view::front;
+    }
+
+    // SHOWN SOMETHING ELSE THAN ITS STARTER IS (openkal 0.27.4, clauses 7.27 to
+    // 7.29): the rest of the start is made there (view.cpp).
+    if (plan.shown != nullptr) {
+        okl::view::order& o = *plan.shown;
+        const okl_long exe = okl::openat(base, reinterpret_cast<okl_long>(p.buf), okl::o_path | okl::o_cloexec);
+        must(exe);
+        o.program = static_cast<int>(exe < top ? lift(exe) : exe);
+        o.work = static_cast<int>(work);
+        o.report = report.fd[1];
+        o.flags |= last;
+        o.mask = *plan.mask;
+        for (kal_uintptr i = 0; i < how->grant_count; ++i) o.grants[i].directory = static_cast<int>(3 + i);
+        if (okl::view::by_helper()) okl::view::enter_by_helper(o, args.slots, envs.slots);
+        okl::view::enter(o, args.slots, envs.slots, plan.stack);
+    }
+
     envs.stamp(okl::sys(okl::nr_getpid));
 
     // THE DIRECTORY THE PROGRAM RUNS IN, AND THIS LINE IS THE WHOLE OF IT.
@@ -887,84 +1018,15 @@ int start_image(void* arg) {
     // A FAILURE HERE MUST NOT REACH `execveat'. Running the right program
     // in the wrong directory is precisely the silent wrongness this exists to
     // remove, so it is reported through the same pipe an exec failure uses.
-    if (const okl_long e = okl::sys(okl::nr_fchdir, work); okl::failed(e)) {
-        report.say(e);
-        okl::sys(okl::nr_exit_group, 127);
-        for (;;) { }
-    }
-
-    // THE UNIT, ENTERED HERE AND NOT FROM THE PARENT: the parent's own
-    // `setpgid' on this child races the replacement below and loses once the
-    // program has been replaced. Zero means "your own", which is how a group
-    // comes into existence at all --- there is nothing to create beforehand,
-    // which is why the interface reports the identity rather than taking it.
-    //
-    // WITHOUT A CONTROLLING TERMINAL (openkal 0.26.3, clause 7.21): a session of
-    // its own, whose group is the program's own --- the new unit, when one was
-    // asked for, since joining one that exists was refused before the start.
-    if (plan.no_terminal) okl::sys(okl::nr_setsid);
-    else if (unit) okl::sys(okl::nr_setpgid, 0, join);
-
-    // THE TERMINAL'S FOREGROUND, GIVEN TO THE UNIT BEFORE THE PROGRAM RUNS
-    // (openkal 0.26.3, clause 7.20): here, on the started side, because a program
-    // that touched the terminal before its starter gave the foreground would
-    // already be stopped. Only a foreground the caller's group holds is passed
-    // on. Every signal is held in this image, so setting the group from what is
-    // now the background is not stopped by SIGTTOU.
-    if (plan.foreground) {
-        int holder = 0;
-        if (!okl::failed(okl::sys(okl::nr_ioctl, 0, okl::tiocgpgrp, reinterpret_cast<okl_long>(&holder)))
-            && holder == static_cast<int>(plan.group)) {
-            const int own = static_cast<int>(okl::sys(okl::nr_getpgid, 0));
-            okl::sys(okl::nr_ioctl, 0, okl::tiocspgrp, reinterpret_cast<okl_long>(&own));
-        }
-    }
-
-    // SIGPIPE AS THIS PROGRAM WAS STARTED WITH, not as this implementation
-    // set it for its own writes (env.cpp): an ignore would outlive `execve'.
-    if (!okl::g_pipe_started_ignored) {
-        okl::k_sigaction standard{};  // SIG_DFL
-        okl::sys(okl::nr_rt_sigaction, 13 /* SIGPIPE */,
-                 reinterpret_cast<okl_long>(&standard), 0, sizeof standard.mask);
-    }
-
-    if (bind) {
-        // 9 is SIGKILL: the binding must not be something the started program
-        // can decline, because the caller asked for a program that does not
-        // outlive it and not for one that is invited not to.
-        okl::sys(okl::nr_prctl, okl::pr_set_pdeathsig, 9, 0, 0, 0);
-        // The window: if the caller ended between the clone and the line
-        // above, the signal is already spent and this image would survive it.
-        if (okl::sys(okl::nr_getppid) != mine)
-            okl::sys(okl::nr_exit_group, 127);
-    }
+    must(okl::sys(okl::nr_fchdir, work));
 
     // CONFINED (0.23): the kernel holds the program to its grants from its
     // first instruction. A confinement that could not be made is a start that
     // failed, reported as one: a caller that asked for it does not receive a
     // program without it.
-    if (plan.confine) {
-        if (const okl_long why = confine_to(plan.grant_rights, how->grant_count, static_cast<int>(base), p.buf)) {
-            report.say(why);
-            okl::sys(okl::nr_exit_group, 127);
-            for (;;) { }
-        }
-    }
+    if (plan.confine) must(confine_to(plan.grant_rights, how->grant_count, static_cast<int>(base), p.buf));
 
-    // OFF THE NETWORK (0.27.2), from the first instruction, as a confinement
-    // is: a filter that could not be installed is a start that failed.
-    if (plan.no_network) {
-        if (const okl_long why = hold_off_the_network()) {
-            report.say(why);
-            okl::sys(okl::nr_exit_group, 127);
-            for (;;) { }
-        }
-    }
-
-    // The caller's mask, which the program is started with, once nothing of
-    // the caller's can be entered here any more (above).
-    okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(plan.mask), 0,
-             sizeof *plan.mask);
+    must(okl::view::settle(last, report.fd[1], plan.mine, *plan.mask));
 
     // WHAT THE STARTED PROGRAM KEEPS IS A DESCRIPTOR FOR THE PROGRAM, NOT
     // FOR THE DIRECTORY IT WAS FOUND IN, AND WITHOUT A DESCRIPTOR AT ALL A
@@ -1034,6 +1096,16 @@ int start_image(void* arg) {
     //
     // A name that cannot be opened is reported exactly as one that cannot be
     // started is, through the same pipe.
+    //
+    // THE NAME BENEATH THE BASE IS ASKED FOR FIRST (0.28.7). The kernel tells a
+    // program how it was found (AT_EXECFN): through a descriptor for its own file
+    // that is `/dev/fd/<n>', and one that is several programs in one compares the
+    // last part with the name it is called by. The coreutils of Ubuntu 26.04 ended
+    // with "Requested utility `21' does not match executable name", whatever they
+    // were started for. Asked for by its name beneath the base, a program is told
+    // `/dev/fd/<n>/<name>'. The base closes with the replacement (`lift'), so a
+    // program that needs an interpreter is refused with ENOENT here as well, and
+    // goes the way stated above.
     if (use_name) {
         const okl_long why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
                                       reinterpret_cast<okl_long>(args.slots),
@@ -1042,28 +1114,29 @@ int start_image(void* arg) {
         okl::sys(okl::nr_exit_group, 127);
         for (;;) { }
     }
-    okl_long exe = okl::openat( base, reinterpret_cast<okl_long>(p.buf),
-                            okl::o_path | okl::o_cloexec, 0);
-    if (okl::failed(exe)) {
-        report.say(exe);
-        okl::sys(okl::nr_exit_group, 127);
-        for (;;) { }
-    }
-    if (exe < top) exe = lift(exe);
-
-    auto start = [&] {
-        return okl::sys(okl::nr_execveat, exe, reinterpret_cast<okl_long>(""),
+    auto start = [&](okl_long at, const char* name, okl_long flags) {
+        return okl::sys(okl::nr_execveat, at, reinterpret_cast<okl_long>(name),
                         reinterpret_cast<okl_long>(args.slots),
-                        reinterpret_cast<okl_long>(envs.slots), okl::at_empty_path);
+                        reinterpret_cast<okl_long>(envs.slots), flags);
     };
-    okl_long why = start();
-    if (why == -okl::e_noent && named && same_file(exe, resolved))
-        why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
-                       reinterpret_cast<okl_long>(args.slots),
-                       reinterpret_cast<okl_long>(envs.slots));
+    okl_long why = start(base, p.buf, 0);
     if (why == -okl::e_noent) {
-        okl::sys(okl::nr_fcntl, exe, okl::f_setfd, 0);
-        why = start();
+        okl_long exe = okl::openat( base, reinterpret_cast<okl_long>(p.buf),
+                                okl::o_path | okl::o_cloexec, 0);
+        if (okl::failed(exe)) {
+            report.say(exe);
+            okl::sys(okl::nr_exit_group, 127);
+            for (;;) { }
+        }
+        if (exe < top) exe = lift(exe);
+        if (named && same_file(exe, resolved))
+            why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
+                           reinterpret_cast<okl_long>(args.slots),
+                           reinterpret_cast<okl_long>(envs.slots));
+        if (why == -okl::e_noent) {
+            okl::sys(okl::nr_fcntl, exe, okl::f_setfd, 0);
+            why = start(exe, "", okl::at_empty_path);
+        }
     }
     if (why == -okl::e_nosys && named)
         why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
@@ -1076,6 +1149,100 @@ int start_image(void* arg) {
     for (;;) { }
     
 }
+
+// A name absolute in this environment's form, which a grant is to be found at.
+bool absolute(const char* s, okl_uptr n) {
+    if (n == 0 || s[0] != '/') return false;
+    return n == 1 || okl::acceptable(s + 1, s[n - 1] == '/' ? n - 2 : n - 1);
+}
+
+// The name the caller finds an open directory by, or an empty one.
+okl_uptr name_of(int fd, char* out, okl_uptr cap) {
+    char link[40];
+    okl::text l(link, sizeof link);
+    l << "/proc/self/fd/" << static_cast<okl_u64>(fd);
+    const okl_long n = okl::sys(okl::nr_readlinkat, okl::at_fdcwd, reinterpret_cast<okl_long>(link),
+                                reinterpret_cast<okl_long>(out), static_cast<okl_long>(cap - 1));
+    const okl_uptr len = okl::failed(n) || out[0] != '/' ? 0 : static_cast<okl_uptr>(n);
+    out[len] = 0;
+    return len;
+}
+
+// THE PROGRAM THAT RUNS THIS ONE, WHERE THIS ONE IS A LOADER: a loader of images says so
+// in a note of its own file (OPENKAL, type 7), and it is the one that is to run an
+// image its programs start (clause 7.29). Its headers are in memory, where the
+// kernel said they are.
+bool runs_images() {
+    static int known = -1;
+    int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (k >= 0) return k == 1;
+    k = 0;
+#if __SIZEOF_POINTER__ == 8
+    struct header { okl_u32 type, flags; okl_u64 offset, at, physical, file, memory, align; };
+#else
+    struct header { okl_u32 type, offset, at, physical, file, memory, flags, align; };
+#endif
+    const auto* h = reinterpret_cast<const header*>(okl::auxval(3 /* AT_PHDR */));
+    const okl_ulong n = okl::auxval(5 /* AT_PHNUM */);
+    okl_uptr moved = 0;
+    for (okl_ulong i = 0; h != nullptr && i < n; ++i)
+        if (h[i].type == 6 /* PT_PHDR */) moved = reinterpret_cast<okl_uptr>(h) - static_cast<okl_uptr>(h[i].at);
+    for (okl_ulong i = 0; h != nullptr && i < n && k == 0; ++i) {
+        if (h[i].type != 4 /* PT_NOTE */) continue;
+        const auto* b = reinterpret_cast<const unsigned char*>(moved + static_cast<okl_uptr>(h[i].at));
+        for (okl_uptr at = 0; at + 12 <= h[i].memory;) {
+            const auto* note = reinterpret_cast<const okl_u32*>(b + at);
+            if (note[0] == 8 && note[2] == 7 && okl::equal(reinterpret_cast<const char*>(note + 3), "OPENKAL")) { k = 1; break; }
+            at += 12 + ((note[0] + 3) & ~3u) + ((note[1] + 3) & ~3u);
+        }
+    }
+    __atomic_store_n(&known, k, __ATOMIC_RELEASE);
+    return k == 1;
+}
+
+// A view as the data the started images read (view.h), and their stacks.
+struct composed {
+    okl::view::order* order = nullptr;
+    char*             stack = nullptr;
+    static constexpr okl_long bytes = static_cast<okl_long>(okl::view::kOrderBytes + okl::view::kStacks);
+
+    bool make(okl_u32 flags, const kal_spawn& how, const okl_long* granted, const okl_u32* rights, int work, const char* program) {
+        const okl_long at = okl::mmap(0, bytes, okl::prot_read | okl::prot_write,
+                                      okl::map_private | okl::map_anonymous | okl::map_noreserve, -1, 0);
+        if (okl::failed(at)) return false;
+        order = reinterpret_cast<okl::view::order*>(at);
+        stack = reinterpret_cast<char*>(at) + bytes;
+        okl_u32 used = sizeof(okl::view::order);
+        const auto written = [&](okl_uptr len) { const okl_u32 where = used; used += static_cast<okl_u32>(len + 1); return where; };
+        order->version = okl::view::kVersion;
+        order->flags = flags;
+        order->count = static_cast<okl_u32>(how.grant_count);
+        for (kal_uintptr i = 0; i < how.grant_count; ++i) {
+            okl::view::shown& g = order->grants[i];
+            const kal_preopen& given = how.grants[i];
+            g = okl::view::shown{ -1, -1, -1, (rights[i] & okl::rights::read_only) != 0, 0, 0 };
+            okl::apart::of(static_cast<int>(granted[i]), &g.user, &g.mount);
+            const okl_uptr len = given.len > 1 && given.name[given.len - 1] == '/' ? given.len - 1 : given.len;
+            okl::copy(order->text(used), given.name, len);
+            g.name = written(len);
+            g.source = written(name_of(static_cast<int>(granted[i]), order->text(used), okl::max_name + 1));
+        }
+        order->work_name = written(name_of(work, order->text(used), okl::max_name + 1));
+        if (program != nullptr) {
+            const okl_uptr len = okl::length(program);
+            okl::copy(order->text(used), program, len);
+            order->program_name = written(len);
+        }
+        if ((flags & okl::view::images) != 0) {
+            const okl_long n = okl::sys(okl::nr_readlinkat, okl::at_fdcwd, reinterpret_cast<okl_long>("/proc/self/exe"),
+                                        reinterpret_cast<okl_long>(order->text(used)), static_cast<okl_long>(okl::max_name));
+            order->loader = written(okl::failed(n) ? 0 : static_cast<okl_uptr>(n));
+        }
+        order->size = used;
+        return true;
+    }
+    ~composed() { if (order) okl::sys(okl::nr_munmap, reinterpret_cast<okl_long>(order), bytes); }
+};
 
 }  // namespace
 
@@ -1101,7 +1268,9 @@ int kal_process_spawn(const kal_spawn* how,
     constexpr kal_uintptr preferences = KAL_SPAWN_RESOURCES_BALANCED | KAL_SPAWN_RESOURCES_PERFORMANCE
                                       | KAL_SPAWN_RESOURCES_ECONOMY;
     if (how->flags & ~(KAL_SPAWN_BOUND_LIFETIME | nulls | preferences | KAL_SPAWN_CONFINE
-                       | KAL_SPAWN_FOREGROUND | KAL_SPAWN_NO_TERMINAL | KAL_SPAWN_NO_NETWORK))
+                       | KAL_SPAWN_FOREGROUND | KAL_SPAWN_NO_TERMINAL | KAL_SPAWN_NO_NETWORK
+                       | KAL_SPAWN_KEEP_UNIT | KAL_SPAWN_GRANT_NAMES | KAL_SPAWN_OWN_NETWORK
+                       | KAL_SPAWN_STARTS_IMAGES))
         return kal_err_not_supported;
     // OFF THE NETWORK (0.27.2), refused where this kernel takes no filter.
     const bool no_network = (how->flags & KAL_SPAWN_NO_NETWORK) != 0;
@@ -1130,8 +1299,21 @@ int kal_process_spawn(const kal_spawn* how,
     // refused, not ignored.
     const kal_uintptr preference = how->flags & preferences;
     if ((preference & (preference - 1)) != 0) return kal_err_invalid;
-    const bool confine = (how->flags & KAL_SPAWN_CONFINE) != 0;
-    if (confine && landlock_abi() < kConfinementAbi) return kal_err_not_supported;
+    // WHAT THE PROGRAM IS SHOWN (0.27.4, view.cpp). Confined with its grants at their
+    // names, it is confined by what it finds; otherwise by Landlock.
+    if ((how->flags & KAL_SPAWN_OWN_NETWORK) != 0 && no_network) return kal_err_invalid;
+    const bool by_names = (how->flags & (KAL_SPAWN_CONFINE | KAL_SPAWN_GRANT_NAMES)) == (KAL_SPAWN_CONFINE | KAL_SPAWN_GRANT_NAMES);
+    const okl_u32 shown = ((how->flags & KAL_SPAWN_GRANT_NAMES) ? okl::view::names : 0u) | (by_names ? okl::view::confine : 0u)
+                        | ((how->flags & KAL_SPAWN_OWN_NETWORK) ? okl::view::network : 0u)
+                        | ((how->flags & KAL_SPAWN_STARTS_IMAGES) ? okl::view::images : 0u);
+    if ((shown & ~okl::view::available()) != 0) return kal_err_not_supported;
+    if ((shown & okl::view::images) != 0 && !runs_images()) return kal_err_not_supported;
+    const bool confine = (how->flags & KAL_SPAWN_CONFINE) != 0 && !by_names;
+    if (confine && (landlock_abi() < kConfinementAbi || shown != 0)) return kal_err_not_supported;
+    // A UNIT THAT KEEPS ITS PROGRAMS (0.27.4, unit.cpp) is formed by the start that asks.
+    const bool keep = (how->flags & KAL_SPAWN_KEEP_UNIT) != 0;
+    if (keep && (how->job == nullptr || how->job->h != 0)) return kal_err_invalid;
+    if (keep && !okl::unit::can_keep()) return kal_err_not_supported;
     // THE NULL DEVICE BESIDE A STREAM AT ONE POSITION is two answers to one
     // question (openkal 0.22, clause 7.15).
     if (streams != nullptr
@@ -1146,7 +1328,7 @@ int kal_process_spawn(const kal_spawn* how,
     // Resolved before the duplication, because a failure after it would leave a
     // child to be reaped and a caller with an error it cannot act upon. A name
     // travels in the environment, which cannot carry a zero byte.
-    constexpr kal_uintptr max_grants = 16;
+    constexpr kal_uintptr max_grants = okl::view::kMaxGrants;
     if (how->grant_count > max_grants) return kal_err_invalid;
     okl_long granted[max_grants];
     for (kal_uintptr i = 0; i < how->grant_count; ++i) {
@@ -1156,6 +1338,7 @@ int kal_process_spawn(const kal_spawn* how,
         if (g.len > okl::max_name || (g.len > 0 && g.name == nullptr)) return kal_err_invalid;
         for (kal_uintptr c = 0; c < g.len; ++c)
             if (g.name[c] == '\0') return kal_err_invalid;
+        if ((shown & okl::view::names) != 0 && !absolute(g.name, g.len)) return kal_err_invalid;
         granted[i] = fd;
     }
 
@@ -1213,14 +1396,33 @@ int kal_process_spawn(const kal_spawn* how,
     // the identifier of whichever program formed it first. `join' is zero for the
     // first member, and the child then makes the group its own; a later member is
     // given the number to join.
-    const okl_long join = how->job ? static_cast<okl_long>(how->job->h) : 0;
+    okl_long       join = how->job ? static_cast<okl_long>(how->job->h) : 0;
     const bool     unit = how->job != nullptr;
+    // A kept unit is joined by its control group (0.27.4). One that is paused would
+    // hold the started image before it was the program, and this program with it.
+    int into = -1;
+    if (unit && okl::unit::names(how->job->h)) {
+        into = okl::unit::directory(how->job->h);
+        if (into < 0) return kal_err_invalid;
+        if (okl::unit::paused(how->job->h)) return kal_err_again;
+        join = okl::unit::leader(how->job->h);
+    }
+    okl::unit::forming forming;
+    if (keep) okl::unit::prepare(forming);
 
     const okl_long mine = bind ? okl::sys(okl::nr_getpid) : 0;
 
     // The bound is 3 + grant_count, because the placements below reach that far.
     exec_report report;
     report.open(how->grant_count + carry.records);
+
+    // A view of the program's own is composed as data beside the stacks of the images
+    // it takes, all in one mapping that ends with this call.
+    composed view;
+    if (shown != 0 && (!report.armed || !view.make(shown, *how, granted, grant_rights, w, named ? resolved : nullptr))) {
+        report.close_both();
+        return kal_err_no_memory;
+    }
 
     // THE STARTED IMAGE SHARES THIS PROGRAM'S MEMORY UNTIL IT IS REPLACED
     // (CLONE_VM | CLONE_VFORK), on a stack of its own, and this context waits
@@ -1239,10 +1441,14 @@ int kal_process_spawn(const kal_spawn* how,
     okl::ksigset every = ~okl::ksigset{0}, caller_mask = 0;
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&every),
              reinterpret_cast<okl_long>(&caller_mask), sizeof every);
+    const okl_u32 last = (no_terminal ? okl::view::session : 0u) | (unit && join == 0 && into < 0 ? okl::view::group : 0u)
+                       | (bind ? okl::view::bound : 0u) | (no_network ? okl::view::offline : 0u)
+                       | (okl::g_pipe_started_ignored ? 0u : okl::view::pipes);
     const start_plan plan{ how, &p, granted, b, w, in, ou, er, &args, &envs, &report, resolved,
-                           named, use_name, unit, bind, join, mine, &caller_mask,
-                           &carry, confine, grant_rights, foreground, no_terminal,
-                           okl::sys(okl::nr_getpgid, 0), no_network };
+                           named, use_name, join, mine, &caller_mask,
+                           &carry, confine, grant_rights, foreground,
+                           okl::sys(okl::nr_getpgid, 0), last, keep ? &forming : nullptr, into,
+                           view.order, view.stack };
     const okl_long stack = okl::mmap( 0, static_cast<okl_long>(kStartStack),
                                     okl::prot_read | okl::prot_write,
                                     okl::map_private | okl::map_anonymous, -1, 0);
@@ -1256,8 +1462,13 @@ int kal_process_spawn(const kal_spawn* how,
     if (!okl::failed(stack)) okl::sys(okl::nr_munmap, stack, static_cast<okl_long>(kStartStack));
     if (okl::failed(child)) { report.close_both(); return okl::translate(child); }
 
-    if (const okl_long why = report.heard()) {
-        reap(child);
+    okl_long program = child;
+    const okl_long why = report.heard(program);
+    // The program of a process space of its own is this program's child as well, and
+    // the image that made it has ended (view.cpp).
+    if (why != 0 || program != child) reap(child);
+    if (why != 0) {
+        if (program != child) reap(program);
         return okl::translate(why);
     }
 
@@ -1265,9 +1476,20 @@ int kal_process_spawn(const kal_spawn* how,
     // new. The first member's identifier IS the group's, so this is where the
     // caller learns it; a later member joins one the caller already holds and
     // there is nothing to report.
-    if (unit && join == 0) how->job->h = static_cast<kal_uintptr>(child);
+    if (keep) {
+        const kal_uintptr word = okl::unit::keep(forming, program);
+        // No room to hold it: a unit that nobody can end is not left running.
+        if (word == 0) {
+            okl::sys(okl::nr_kill, program, 9 /* SIGKILL */);
+            reap(program);
+            return kal_err_no_memory;
+        }
+        how->job->h = word;
+    } else if (unit && join == 0 && into < 0) {
+        how->job->h = static_cast<kal_uintptr>(program);
+    }
 
-    *out = kal_process{ static_cast<kal_uintptr>(child) };
+    *out = kal_process{ static_cast<kal_uintptr>(program) };
     return kal_ok;
 }
 
@@ -1376,7 +1598,9 @@ int kal_process_job_foreground(kal_stream terminal, const kal_job* unit) {
     int to = own;
     if (unit != nullptr) {
         if (holder != own) return kal_err_permission;
-        to = static_cast<int>(unit->h);
+        // A kept unit's first program leads the group the terminal knows it by.
+        to = static_cast<int>(okl::unit::names(unit->h) ? okl::unit::leader(unit->h) : static_cast<okl_long>(unit->h));
+        if (to == 0) return kal_err_invalid;
     } else {
         if (holder == own) return kal_ok;
         // A group with a member left answers the probe; an empty one is ESRCH.
@@ -1424,6 +1648,7 @@ int kal_process_job_foreground(kal_stream terminal, const kal_job* unit) {
 // reading as though it were not so.
 int kal_process_job_terminate(kal_job j) {
     if (j.h == 0) return kal_err_invalid;
+    if (okl::unit::names(j.h)) return okl::unit::terminate(j.h);
     const okl_long r = okl::sys(okl::nr_kill, -static_cast<okl_long>(j.h), 9 /* SIGKILL */);
     return okl::failed(r) ? okl::translate(r) : kal_ok;
 }
@@ -1432,7 +1657,11 @@ int kal_process_job_terminate(kal_job j) {
 // so there is no handle to close --- and the operation exists so that a caller
 // need not know that. Where the unit IS a resource, releasing it must still not
 // end its members; the interface says so at the declaration.
-void okl_job_close(kal_job j) { if (j.h != 0) okl::job_forget(static_cast<okl_long>(j.h)); }
+void okl_job_close(kal_job j) {
+    if (j.h == 0) return;
+    okl::job_forget(static_cast<okl_long>(j.h));
+    if (okl::unit::names(j.h)) okl::unit::close(j.h);
+}
 
 // Releasing the handle does not affect the program. A program that has not been
 // waited for continues, and this environment collects it when the caller exits.
@@ -1886,12 +2115,20 @@ int kal_process_end_as_requested(void) {
     for (;;) { }
 }
 
+static kal_uintptr shown_props() {
+    const okl_u32 v = okl::view::available();
+    return ((v & okl::view::names) ? KAL_PROCESS_PROP_GRANT_NAMES : 0u)
+         | ((v & okl::view::confine) ? KAL_PROCESS_PROP_CONFINE_PROGRAMS : 0u)
+         | ((v & okl::view::network) ? KAL_PROCESS_PROP_OWN_NETWORK : 0u)
+         | ((v & okl::view::images) && runs_images() ? KAL_PROCESS_PROP_STARTS_IMAGES : 0u);
+}
+
 // Observation is claimed where a reference can be made (clause 7.18): an
 // environment that hides the boot's name or the space's first program states no
 // origin, so a unit declared there could not be told from another's.
 kal_uintptr okl_process_props(void) {
     return (units_observable() ? KAL_PROCESS_PROP_JOB_OBSERVE : 0u)
-         | KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_STREAM_PASSING
+         | KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_TERMINATE_ASKS | KAL_PROCESS_PROP_STREAM_PASSING
          | KAL_PROCESS_PROP_EXIT_STATUS
          | KAL_PROCESS_PROP_PIPE | KAL_PROCESS_PROP_GRANT_DIR
          | KAL_PROCESS_PROP_BOUND_LIFETIME
@@ -1899,6 +2136,10 @@ kal_uintptr okl_process_props(void) {
          | KAL_PROCESS_PROP_JOB_LIMIT_SUPERVISED
          | KAL_PROCESS_PROP_JOB_CPU
          | (network_filter_available() ? KAL_PROCESS_PROP_NO_NETWORK : 0u)
+         // 0.27.4: what a unit's holder does with it, and what a start shows.
+         | KAL_PROCESS_PROP_JOB_MEMBERS | KAL_PROCESS_PROP_JOB_PAUSE
+         | (okl::unit::can_keep() ? KAL_PROCESS_PROP_KEEP_UNIT : 0u)
+         | shown_props()
          | KAL_PROCESS_PROP_NULL_STREAMS
          | KAL_PROCESS_PROP_FOREGROUND | KAL_PROCESS_PROP_NO_TERMINAL
          | (landlock_abi() >= kConfinementAbi ? KAL_PROCESS_PROP_CONFINE : 0u)
@@ -2146,6 +2387,11 @@ kal_u32 members_of(okl_long unit, okl_u64& memory, okl_u64& time, member* listed
 // the time is the row's: what the programs hold, what left the unit, and never
 // less than it was reported to be.
 kal_u32 observe_unit(okl_long unit, okl_u64& memory, okl_u64& time) {
+    // A control group is accounted by the kernel, those that ended included.
+    if (okl::unit::names(static_cast<kal_uintptr>(unit))) {
+        kal_u32 programs = 0;
+        return okl::unit::usage(static_cast<kal_uintptr>(unit), programs, memory, time) ? programs : 0;
+    }
     member listed[kMembersHeld];
     int count_listed = 0;
     const kal_u32 n = members_of(unit, memory, time, listed, kMembersHeld, count_listed);
@@ -2206,6 +2452,7 @@ bool keep_row(okl_long unit) {
 // --- the supervisor -------------------------------------------------------------
 
 int g_supervising = 0;
+int g_ever_limited = 0;   // a limit was placed once, so an end may be one's
 
 void supervise(void*) {
     for (;;) {
@@ -2219,15 +2466,21 @@ void supervise(void*) {
             if (!holds_a_limit(r)) continue;
             any = true;
             okl_u64 memory = 0, time = 0;
+            // A kept unit is also held by the kernel to its ceiling (0.27.4), which
+            // may have ended it since the last look.
+            const kal_uintptr word = static_cast<kal_uintptr>(r.unit);
+            const bool kept = okl::unit::names(word);
+            const bool at_ceiling = kept && okl::unit::exceeded(word);
             const kal_u32 n = observe_unit(r.unit, memory, time);
-            if (n == 0) continue;
-            if ((r.limit != 0 && memory > r.limit) || (r.processor != 0 && time > r.processor)) {
+            if (n == 0 && !at_ceiling) continue;
+            if (at_ceiling || (r.limit != 0 && memory > r.limit) || (r.processor != 0 && time > r.processor)) {
                 // Marked before it is ended, so that a wait that returns
                 // because of the end already finds why.
                 lock_limited();
                 if (g_limited[i].unit == r.unit) g_limited[i].ended = 1;
                 unlock_limited();
-                okl::sys(okl::nr_kill, -r.unit, 9 /* SIGKILL */);
+                if (kept) okl::unit::terminate(word);
+                else okl::sys(okl::nr_kill, -r.unit, 9 /* SIGKILL */);
                 continue;
             }
             if (r.limit != 0) {
@@ -2258,25 +2511,29 @@ void supervise(void*) {
         const okl_u64 memory_ns = (worst < 500 ? 500 : worst < 800 ? 200 : 100) * 1000000ull;
         if (memory_ns < wait_ns) wait_ns = memory_ns;
         if (wait_ns < 10000000) wait_ns = 10000000;
-        okl::ktimespec ts{ static_cast<okl_i64>(wait_ns / 1000000000ull), static_cast<okl_i64>(wait_ns % 1000000000ull) };
-        okl::nanosleep(&ts, nullptr);
+        okl::unit::wait_for_ceiling(wait_ns);
     }
 }
 
 // Why a program that ended on SIGKILL ended: its unit's limit, where the
 // supervisor ended the unit for it.
 bool ended_by_limit(okl_long pid) {
+    const auto marked = [](okl_long unit) {
+        lock_limited();
+        const limited* r = row_of(unit);
+        const limited copy = r ? *r : limited{};
+        unlock_limited();
+        return copy.unit != 0 && copy.ended != 0;
+    };
+    if (__atomic_load_n(&g_ever_limited, __ATOMIC_RELAXED) == 0) return false;
+    if (const kal_uintptr word = okl::unit::of_ended(pid); word != 0)
+        return okl::unit::exceeded(word) || marked(static_cast<okl_long>(word));
     char b[1024];
     const okl_long len = read_stat(pid, b);
     if (len <= 0) return false;
     bool ok = false;
     const okl_long unit = static_cast<okl_long>(stat_number(b, len, 5, ok));
-    if (!ok || unit <= 0) return false;
-    lock_limited();
-    const limited* r = row_of(unit);
-    const limited copy = r ? *r : limited{};
-    unlock_limited();
-    return copy.unit != 0 && copy.ended != 0;
+    return ok && unit > 0 && marked(unit);
 }
 
 }  // namespace
@@ -2400,6 +2657,11 @@ int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
     if (kind == KAL_JOB_LIMIT_MEMORY) r->limit = value;
     else r->processor = value;
     unlock_limited();
+    __atomic_store_n(&g_ever_limited, 1, __ATOMIC_RELAXED);
+    // Between two looks a program can take much. Where the kernel accounts the unit it
+    // also holds it, and nothing is spent on the difference: what is promised stays
+    // what every unit has, a limit supervised (process.h).
+    if (kind == KAL_JOB_LIMIT_MEMORY && okl::unit::names(j.h)) okl::unit::ceiling(j.h, value);
 
     if (value != 0 && !__atomic_exchange_n(&g_supervising, 1, __ATOMIC_ACQ_REL)) {
         kal_task t{};
@@ -2412,6 +2674,108 @@ int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
 }
 
 }
+
+// --- what a unit's holder does with it (openkal 0.27.4, clause 7.26) --------------
+//
+// A kept unit is answered by its control group (unit.cpp). A process group is a
+// number, and its programs are found among every program there is.
+namespace {
+template <class F> void each_of_group(okl_long unit, F&& f) {
+    const okl_long dir = okl::openat(okl::at_fdcwd, reinterpret_cast<okl_long>("/proc"),
+                                     okl::o_rdonly | okl::o_directory | okl::o_cloexec);
+    if (okl::failed(dir)) return;
+    alignas(8) char buf[8192];
+    for (okl_long n; (n = okl::sys(okl::nr_getdents64, dir, reinterpret_cast<okl_long>(buf), sizeof buf)) > 0;) {
+        for (okl_long at = 0; at < n;) {
+            const auto* d = reinterpret_cast<const okl::kdirent64*>(buf + at);
+            at += d->reclen;
+            if (d->name[0] < '1' || d->name[0] > '9') continue;
+            okl_long pid = 0;
+            for (const char* c = d->name; *c; ++c) pid = pid * 10 + (*c - '0');
+            if (okl::sys(okl::nr_getpgid, pid) != unit) continue;
+            const char state = stat_state(pid);
+            if (state != 0 && state != 'Z' && state != 'X') f(pid, state);
+        }
+    }
+    okl::sys(okl::nr_close, dir);
+}
+}  // namespace
+
+extern "C" {
+
+int kal_process_job_members(kal_job j, kal_u64* ids, kal_uintptr capacity, kal_uintptr* count) {
+    if (j.h == 0 || count == nullptr || (capacity != 0 && ids == nullptr)) return kal_err_invalid;
+    if (okl::unit::names(j.h)) return okl::unit::members(j.h, ids, capacity, count);
+    kal_uintptr n = 0;
+    each_of_group(static_cast<okl_long>(j.h), [&](okl_long pid, char) {
+        if (n < capacity) ids[n] = static_cast<kal_u64>(pid);
+        ++n;
+    });
+    *count = n;
+    return kal_ok;
+}
+
+// A GROUP IS STOPPED BY ONE SIGNAL TO ALL OF IT, which a program cannot decline and
+// which reaches one that is being started as it arrives, its start being taken up
+// again after it. When each has stopped is seen from its record.
+int kal_process_job_pause(kal_job j) {
+    if (j.h == 0) return kal_err_invalid;
+    if (okl::unit::names(j.h)) return okl::unit::holds_caller(j.h) ? kal_err_invalid : okl::unit::pause(j.h, true);
+    const okl_long unit = static_cast<okl_long>(j.h);
+    if (unit == okl::sys(okl::nr_getpgid, 0)) return kal_err_invalid;
+    for (int round = 0;; ++round) {
+        const okl_long r = okl::sys(okl::nr_kill, -unit, 19 /* SIGSTOP */);
+        if (r == -okl::e_srch) return kal_ok;   // no program of it is left to run
+        if (okl::failed(r)) return okl::translate(r);
+        bool runs = false;
+        each_of_group(unit, [&](okl_long, char state) { if (state != 'T' && state != 't') runs = true; });
+        if (!runs) return kal_ok;
+        // One held in the kernel, on a device that does not answer: it is stopped the
+        // moment it is let go, and the caller may ask again.
+        if (round > 5000) return kal_err_again;
+        okl::ktimespec ts{ 0, round < 20 ? 50000 : 2000000 };
+        okl::nanosleep(&ts, nullptr);
+    }
+}
+
+int kal_process_job_resume(kal_job j) {
+    if (j.h == 0) return kal_err_invalid;
+    if (okl::unit::names(j.h)) return okl::unit::pause(j.h, false);
+    const okl_long r = okl::sys(okl::nr_kill, -static_cast<okl_long>(j.h), 18 /* SIGCONT */);
+    return okl::failed(r) && r != -okl::e_srch ? okl::translate(r) : kal_ok;
+}
+
+// THE NAME THE KERNEL KEEPS is fifteen bytes at most; a longer one is read from the
+// program's file, where that is this user's to see.
+kal_intptr kal_process_name(kal_process p, char* out, kal_uintptr cap) {
+    if (p.h == 0) return -kal_err_invalid;
+    char entry[40], name[256], file[4096];
+    okl::text e(entry, sizeof entry);
+    e << "/proc/";
+    if (handle_kind(p) == kind_self) e << "self"; else e << static_cast<okl_u64>(handle_pid(p));
+    const okl_uptr base = e.n;
+    e << "/comm";
+    okl_long n = okl::read_text(okl::at_fdcwd, entry, name, sizeof name);
+    if (n <= 0 || has_ended(p)) return -kal_err_not_found;
+    if (name[n - 1] == '\n') name[--n] = 0;
+    const char* answer = name;
+    if (n == 15) {
+        okl::text f(entry + base, sizeof entry - base);
+        f << "/exe";
+        const okl_long m = okl::sys(okl::nr_readlinkat, okl::at_fdcwd, reinterpret_cast<okl_long>(entry),
+                                    reinterpret_cast<okl_long>(file), static_cast<okl_long>(sizeof file - 1));
+        if (!okl::failed(m)) {
+            file[m] = 0;
+            const char* last = file;
+            for (const char* c = file; *c; ++c) if (*c == '/') last = c + 1;
+            if (same_prefix(last, name, 15)) { answer = last; n = static_cast<okl_long>(okl::length(last)); }
+        }
+    }
+    if (out != nullptr) okl::copy(out, answer, static_cast<okl_uptr>(n) < cap ? static_cast<okl_uptr>(n) : cap);
+    return n;
+}
+
+}  // extern "C"
 
 // Observable units (openkal 0.24). The unit stays the kernel's own group;
 // identity validation does not create a registry or infer quiet from a leader.
@@ -2473,6 +2837,10 @@ bool unit_parse(const char* p, kal_uintptr n, unit_identity& u) {
     if (u.exact && !(r.number(u.space_birth) && u.space_birth != 0)) return false;
     return r.at == n;
 }
+void write_reference(unit_reference::writer& w, const unit_identity& u) {
+    w.text("L3;"); w.number(u.group); w.next(); w.number(u.birth); w.next();
+    w.text(u.boot); w.next(); w.text(u.space); w.next(); w.number(u.space_birth);
+}
 enum class origin { here, another_boot, another_space, unreadable };
 origin unit_origin_of(const unit_identity& u) {
     char boot[64]{}, space[64]{}; kal_u64 space_birth = 0;
@@ -2504,15 +2872,29 @@ int kal_process_job_create(kal_job* out, char* reference, kal_uintptr capacity, 
     unit_identity u;
     u.group = static_cast<kal_u64>(okl::sys(okl::nr_getpid));
     if (!unit_origin(u.boot,u.space,u.space_birth)||!unit_birth(0,u.birth)||!u.birth) return kal_err_not_supported;
-    unit_reference::writer w; w.text("L3;"); w.number(u.group); w.next(); w.number(u.birth); w.next();
-    w.text(u.boot); w.next(); w.text(u.space); w.next(); w.number(u.space_birth);
+    unit_reference::writer w;
+    write_reference(w, u);
     if (!w.valid) return kal_err_no_space;
     kal_job job{}; const int rc = kal_process_job_enter(&job);
     if (rc != kal_ok) return rc;
     *out = job; return unit_reference::copy(w,reference,capacity,used);
 }
+// Of a unit the caller holds and is not in (openkal 0.27.4): the start of the group's
+// leader is what tells it from a later group of the number, so it is made while the
+// leader's record is there.
+int kal_process_job_reference(kal_job job, char* reference, kal_uintptr capacity, kal_uintptr* used) {
+    if (job.h == 0 || used == nullptr || (capacity != 0 && reference == nullptr)) return kal_err_invalid;
+    if (okl::unit::names(job.h)) return okl::unit::refer(job.h, reference, capacity, used);
+    unit_identity u;
+    u.group = static_cast<kal_u64>(job.h);
+    if (!unit_origin(u.boot,u.space,u.space_birth)||!unit_birth(static_cast<okl_long>(u.group),u.birth)||!u.birth) return kal_err_not_supported;
+    unit_reference::writer w;
+    write_reference(w, u);
+    return unit_reference::copy(w, reference, capacity, used);
+}
 int kal_process_job_open(const char* reference, kal_uintptr length, kal_job* out) {
     if (!out) return kal_err_invalid;
+    if (okl::unit::is_reference(reference, length)) return okl::unit::open_reference(reference, length, &out->h);
     unit_identity u; if (!unit_parse(reference,length,u)) return kal_err_invalid;
     const origin o = unit_origin_of(u);
     if (o == origin::another_space || o == origin::unreadable) return kal_err_not_supported;
@@ -2520,6 +2902,7 @@ int kal_process_job_open(const char* reference, kal_uintptr length, kal_job* out
 }
 int kal_process_job_observe(kal_job job, const char* reference, kal_uintptr length, kal_u32* state) {
     if (!state) return kal_err_invalid; *state = KAL_JOB_UNKNOWN;
+    if (okl::unit::is_reference(reference, length)) return okl::unit::observe(job.h, reference, length, state);
     unit_identity u; if (!unit_parse(reference,length,u) || job.h != u.group) return kal_err_invalid;
     const origin o = unit_origin_of(u);
     if (o == origin::another_boot) { *state = KAL_JOB_EMPTY; return kal_ok; }

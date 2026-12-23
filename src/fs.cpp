@@ -1,6 +1,8 @@
 #include "sys.h"
 #include "handle.h"
 #include "rights.h"
+#include "apart.h"
+#include "view.h"
 #include <openkal/fs.h>
 #include <openkal/memory.h>
 
@@ -37,7 +39,7 @@ struct preopen { const char* name; kal_uintptr len; okl_uptr handle; };
 
 char g_cwd[4096];
 
-constexpr kal_uintptr kMaxGrants = 16;
+constexpr kal_uintptr kMaxGrants = okl::view::kMaxGrants;
 
 // THE DIRECTORIES A STARTER GRANTED, WHEN THE PROGRAM WAS STARTED WITH GRANTS.
 //
@@ -169,14 +171,14 @@ preopen* table(kal_uintptr* count) {
         if (granted(t, &n)) { if (count) *count = n; return t; }
         n = 2;
 
-        const okl_long n = okl::sys(okl::nr_getcwd, reinterpret_cast<okl_long>(g_cwd),
-                                    static_cast<okl_long>(sizeof g_cwd));
+        const okl_long got = okl::sys(okl::nr_getcwd, reinterpret_cast<okl_long>(g_cwd),
+                                      static_cast<okl_long>(sizeof g_cwd));
         // getcwd reports the length including the terminator, and reports a
         // failure when the directory has been removed. A program whose working
         // directory no longer has a name still has the directory, so the
         // handle is opened either way and only the name falls back.
         okl_uptr cwd_len = 0;
-        if (!okl::failed(n) && n > 1) cwd_len = static_cast<okl_uptr>(n) - 1;
+        if (!okl::failed(got) && got > 1) cwd_len = static_cast<okl_uptr>(got) - 1;
         else { g_cwd[0] = '.'; g_cwd[1] = '\0'; cwd_len = 1; }
 
         const okl_long fd0 = okl::openat( okl::at_fdcwd,
@@ -185,6 +187,9 @@ preopen* table(kal_uintptr* count) {
                                       reinterpret_cast<okl_long>("/"), dir_handle_flags, 0);
         t[0] = { g_cwd, cwd_len, okl::failed(fd0) ? 0u : okl::pack(static_cast<int>(fd0)) };
         t[1] = { "/",   1,       okl::failed(fd1) ? 0u : okl::pack(static_cast<int>(fd1)) };
+        // Started in `/', as a service and a container's first program are, a program
+        // has one directory and not two of one name (fs.h: the names are distinct).
+        if (cwd_len == 1 && g_cwd[0] == '/') { if (!okl::failed(fd1)) okl::sys(okl::nr_close, fd1); n = 1; }
     }
     if (count) *count = n;
     return t;
@@ -397,6 +402,12 @@ void fill_info(const okl::kstat& st, kal_u32 wanted, kal_node_info* out,
         v.executable = (st.mode & 0111u) != 0 ? 1 : 0;
     }
 
+    // When the kernel changed the node (openkal 0.27.4), for a caller that knows it.
+    if ((wanted & KAL_INFO_CHANGED) != 0 && self >= sizeof v) {
+        v.present   |= KAL_INFO_CHANGED;
+        v.changed_ns = static_cast<kal_u64>(st.ctime_sec) * 1000000000u + static_cast<kal_u64>(st.ctime_nsec);
+    }
+
     if (self >= sizeof v) { *out = v; out->self_size = self; return; }
     okl::copy(reinterpret_cast<char*>(out), reinterpret_cast<const char*>(&v), self);
 }
@@ -565,6 +576,7 @@ int kal_fs_open_dir(kal_dir base, const char* name, kal_uintptr len, kal_dir* ou
         return kal_err_no_memory;
     }
     if (rights) asked(b, true, name, len);
+    okl::apart::held(static_cast<int>(fd));
     *out = kal_dir{ okl::pack(static_cast<int>(fd)) };
     return kal_ok;
 }
@@ -622,6 +634,7 @@ void okl_fs_close_dir(kal_dir d) {
     // directory whose enumerations are not this one's.
     listings_end(fd);
     okl::rights::forget(fd);
+    okl::apart::forget(fd);
     okl::release(d.h);
 }
 
@@ -979,8 +992,13 @@ kal_uintptr kal_fs_props(kal_dir d) {
     const int fd = okl::unpack(d.h);
     if (fd < 0) return 0;
     const okl_u32 rights = okl::rights::of(fd);
+    okl::kstatfs sf{};
+    const okl_ulong format = okl::failed(okl::fstatfs(fd, &sf)) ? 0 : static_cast<okl_ulong>(sf.f_type);
     return volume_props(fd) | (descriptor_names() ? KAL_FS_PROP_RESOLVED_NAME : 0u)
          | KAL_FS_PROP_ATTENUATE
+         // Changes kept in it (0.27.4), which are written; and what a flush promises.
+         | (!(rights & okl::rights::read_only) && okl::apart::can_keep(format) ? KAL_FS_PROP_APART : 0u)
+         | (okl::apart::is_durable(format) ? KAL_FS_PROP_DURABLE_FLUSH : 0u)
          | ((rights & okl::rights::read_only) ? KAL_FS_PROP_READ_ONLY : 0u)
          | ((rights & okl::rights::unchanging) ? KAL_FS_PROP_UNCHANGING : 0u);
 }
@@ -1168,7 +1186,6 @@ int kal_fs_hard_link(kal_dir from, const char* a, kal_uintptr alen,
     if ((st.mode & okl::s_ifmt) == okl::s_ifdir) return kal_err_is_directory;
     const okl_long r = okl::sys(okl::nr_linkat, f, reinterpret_cast<okl_long>(ta.buf),
                                 t2, reinterpret_cast<okl_long>(tb.buf), 0);
-    if (r == -okl::e_xdev) return kal_err_not_supported;
     if (okl::failed(r)) return okl::translate(r);
     wrote(t2, b, blen);
     return kal_ok;
@@ -1301,6 +1318,7 @@ int kal_fs_dir_attenuate(kal_dir d, const kal_dir_rights* rights, kal_dir* out) 
     int nfd = -1;
     const int e = okl::rights::attenuate(fd, static_cast<okl_u32>(rights->flags), record, &nfd);
     if (e != kal_ok) return e;
+    okl::apart::held(nfd);
     *out = kal_dir{ okl::pack(nfd) };
     return kal_ok;
 }

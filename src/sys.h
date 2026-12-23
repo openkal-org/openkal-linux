@@ -152,6 +152,13 @@ enum : okl_long {
     nr_getuid = 102,
     // openkal 0.27.2: a started program off the network
     nr_seccomp = 317, nr_io_uring_setup = 425,
+    // openkal 0.27.4: names of a program's own, and a kept unit
+    nr_unshare = 272, nr_setns = 308, nr_mount = 165, nr_umount2 = 166, nr_pivot_root = 155,
+    nr_chdir = 80, nr_getgid = 104, nr_geteuid = 107, nr_getegid = 108, nr_getxattr = 191,
+    nr_getsid = 124,
+    // A machine's first program (first.cpp).
+    nr_setuid = 105, nr_setgid = 106, nr_setgroups = 116, nr_sethostname = 170,
+    nr_sync = 162, nr_reboot = 169, nr_fchownat = 260, nr_chroot = 161,
 };
 
 #elif defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
@@ -326,6 +333,13 @@ enum : okl_long {
     nr_getuid = 174,
     // openkal 0.27.2: a started program off the network
     nr_seccomp = 277, nr_io_uring_setup = 425,
+    // openkal 0.27.4, as on the other architecture.
+    nr_unshare = 97, nr_setns = 268, nr_mount = 40, nr_umount2 = 39, nr_pivot_root = 41,
+    nr_chdir = 49, nr_getgid = 176, nr_geteuid = 175, nr_getegid = 177, nr_getxattr = 8,
+    nr_getsid = 156,
+    // A machine's first program, as on the other architecture.
+    nr_setuid = 146, nr_setgid = 144, nr_setgroups = 159, nr_sethostname = 161,
+    nr_sync = 81, nr_reboot = 142, nr_fchownat = 54, nr_chroot = 51,
 #if defined(__riscv)
     // Only here: the instruction cache made to observe the data path's writes
     // (arch/riscv/include/uapi/asm/unistd.h, __NR_arch_specific_syscall + 15).
@@ -434,6 +448,13 @@ enum : okl_long {
     nr_getuid = 199,
     // openkal 0.27.2: a started program off the network
     nr_seccomp = 354, nr_io_uring_setup = 425,
+    // openkal 0.27.4; the user and group calls are the thirty-two bit ones.
+    nr_unshare = 310, nr_setns = 346, nr_mount = 21, nr_umount2 = 52, nr_pivot_root = 217,
+    nr_chdir = 12, nr_getgid = 200, nr_geteuid = 201, nr_getegid = 202, nr_getxattr = 229,
+    nr_getsid = 147,
+    // A machine's first program; the user and group calls are the thirty-two bit ones.
+    nr_setuid = 213, nr_setgid = 214, nr_setgroups = 206, nr_sethostname = 74,
+    nr_sync = 36, nr_reboot = 88, nr_fchownat = 298, nr_chroot = 61,
     // Only here: the forms the functions below reach, and the thread pointer's
     // segment.
     nr_llseek = 140, nr_mmap2 = 192, nr_ftruncate64 = 194, nr_pread64_32 = 180,
@@ -444,6 +465,12 @@ enum : okl_long {
 #else
 #error "openkal-linux supports x86_64, aarch64, riscv64 and i386"
 #endif
+
+// Calls added since every architecture takes one number (kernel 5.1 and later).
+enum : okl_long {
+    nr_open_tree = 428, nr_move_mount = 429, nr_fsopen = 430, nr_fsconfig = 431, nr_fsmount = 432,
+    nr_mount_setattr = 442,
+};
 
 // --- error values, as the kernel returns them ------------------------------
 //
@@ -458,7 +485,7 @@ enum : int {
     e_inval = 22, e_nfile = 23, e_mfile = 24, e_notty = 25, e_fbig = 27,
     e_nospc = 28, e_spipe = 29, e_rofs = 30, e_pipe = 32, e_range = 34,
     e_nametoolong = 36, e_nosys = 38, e_notempty = 39, e_loop = 40,
-    e_timedout = 110, e_connreset = 104, e_dquot = 122, e_notsock = 88,
+    e_timedout = 110, e_connreset = 104, e_dquot = 122, e_notsock = 88, e_opnotsupp = 95,
 };
 
 // --- constants the kernel defines ------------------------------------------
@@ -567,7 +594,8 @@ inline int translate(okl_long r) {
         case e_nospc: case e_fbig: case e_dquot:
         case e_2big:                                     return 5;  // kal_err_no_space
         case e_acces: case e_perm: case e_rofs:          return 6;  // kal_err_permission
-        case e_nosys:                                    return 7;  // kal_err_not_supported
+        // e_xdev: a name in another volume, which only a copy reaches.
+        case e_nosys: case e_opnotsupp: case e_xdev:     return 7;  // kal_err_not_supported
         case e_pipe: case e_connreset:                   return 8;  // kal_err_closed
         case e_noent: case e_child: case e_nodev:        return 9;  // kal_err_not_found
         case e_exist: case e_busy:                       return 10; // kal_err_exists
@@ -652,6 +680,7 @@ enum : okl_ulong {
     fs_gfs2      = 0x01161970,
     fs_ocfs2     = 0x7461636F,
     fs_ecryptfs  = 0xF15F,
+    fs_cgroup2   = 0x63677270,
 };
 
 // On i386 this record is not the kernel's: its `stat64' carries thirty-two bit
@@ -1098,6 +1127,60 @@ inline void fill(void* d, unsigned char v, okl_uptr n) {
     auto* a = static_cast<unsigned char*>(d);
     for (okl_uptr i = 0; i < n; ++i) a[i] = v;
 }
+
+// The whole of a small file of the kernel's (/proc, /sys, a control group's), ended
+// with a zero byte; its length, or the kernel's negated reason. `dir' is a directory
+// or at_fdcwd.
+inline okl_long read_text(okl_long dir, const char* path, char* b, okl_long cap) {
+    const okl_long fd = openat(dir, reinterpret_cast<okl_long>(path), o_rdonly | o_cloexec, 0);
+    if (failed(fd)) { b[0] = 0; return fd; }
+    okl_long n = 0;
+    while (n < cap - 1) {
+        const okl_long r = sys(nr_read, fd, reinterpret_cast<okl_long>(b + n), cap - 1 - n);
+        if (interrupted(r)) continue;
+        if (failed(r)) { n = r; break; }
+        if (r == 0) break;
+        n += r;
+    }
+    sys(nr_close, fd);
+    b[n < 0 ? 0 : n] = 0;
+    return n;
+}
+// Written in one call, as such files are; zero, or the kernel's negated reason.
+inline okl_long write_text(okl_long dir, const char* path, const char* text) {
+    const okl_long fd = openat(dir, reinterpret_cast<okl_long>(path), o_wronly | o_cloexec, 0);
+    if (failed(fd)) return fd;
+    okl_long r;
+    do r = sys(nr_write, fd, reinterpret_cast<okl_long>(text), static_cast<okl_long>(length(text)));
+    while (interrupted(r));
+    sys(nr_close, fd);
+    return failed(r) ? r : 0;
+}
+
+// Text composed in a caller's buffer; `ok' is false once it did not fit. It holds a
+// zero byte after what was written at every moment.
+struct text {
+    char*    at;
+    okl_uptr cap, n = 0;
+    bool     ok = true;
+    text(char* b, okl_uptr size) : at(b), cap(size) { at[0] = 0; }
+    text& bytes(const char* s, okl_uptr len) {
+        if (n + len + 1 > cap) { ok = false; return *this; }
+        copy(at + n, s, len);
+        n += len;
+        at[n] = 0;
+        return *this;
+    }
+    text& operator<<(const char* s) { return bytes(s, length(s)); }
+    text& operator<<(okl_u64 v) {
+        char b[24];
+        int i = 24;
+        do { b[--i] = static_cast<char>('0' + v % 10); v /= 10; } while (v != 0);
+        return bytes(b + i, static_cast<okl_uptr>(24 - i));
+    }
+};
+
+inline bool equal(const char* a, const char* b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
 
 // A name is a single component or a sequence separated by a forward slash. It
 // shall not begin with a separator and shall not contain a component that

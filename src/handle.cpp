@@ -24,6 +24,10 @@ void kal_close(kal_handle h) {
         case KAL_KIND_PROCESS: okl::event_forget(-1, h.h); break;
         default: break;
     }
+    okl_release(h);
+}
+
+void okl_release(kal_handle h) {
     switch (h.kind) {
         case KAL_KIND_EVENT:        okl::event_close(kal_event{ h.h }); return;
         case KAL_KIND_DIR:          okl_fs_close_dir(kal_dir{ h.h }); return;

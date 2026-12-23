@@ -2,6 +2,47 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.7 adds (openkal 0.27.4)
+
+- **A unit that keeps its programs** (`src/unit.cpp`, clause 7.26): a control group, from the user's
+  service manager or beneath the program's own. `kal_process_job_members`, `_pause`, `_resume`,
+  `_reference` and `kal_process_name` are provided for every unit.
+- **What a started program is shown** (`src/view.cpp`, clauses 7.27 to 7.29): `KAL_SPAWN_GRANT_NAMES`, with
+  `KAL_SPAWN_CONFINE` a process space of its own, `KAL_SPAWN_OWN_NETWORK`, `KAL_SPAWN_STARTS_IMAGES`.
+  A start may carry 64 grants instead of 16. One that is found at its name already is left as it is, `/` too.
+- **The helper** (`src/prepare.cpp`), for systems that let no ordinary program use a namespace it makes.
+- **A directory whose changes are kept apart** (`src/apart.cpp`, clause 7.30), and `KAL_FS_PROP_DURABLE_FLUSH`.
+- **When a file's entry last changed** (`kal_node_info::changed_ns`).
+- **A machine's first program** (`src/first.cpp`). A program for which this implementation is the whole
+  environment, started as process 1 under the name `init` where no `/proc` is mounted, is the first program
+  of a machine: it moves to a root in memory, mounts what a Linux has, raises the loopback, and takes what it
+  is to start from the shared tree of the tag `first`, a file `first` of lines (`place`, `memory`, `as`, `in`,
+  `with`, `run`; the head of `src/first.cpp` states them). The program runs on the machine's control port
+  where it has one, else its console, as the user named, in a control group of that user's where units are
+  kept; an ok image is run by this program, which is its loader. What is left is reaped, the end is said on
+  the console (`first: exit <n>` or `first: signal <n>`) and the machine is powered off. Started any other
+  way the program is what it was.
+- **A first program's units** (`src/unit.cpp`) are made in the group above the program's own,
+  `openkal.program`, so that they have the controllers handed down.
+- **A send through a queue** (`src/event.cpp`, clause 7.24): tried when it is submitted, then at each report
+  until the peer has room.
+- `KAL_PROCESS_PROP_TERMINATE_ASKS` (clause 7.31) is claimed: the request is the signal it was.
+
+Corrected:
+
+- A directory with fewer rights keeps them when it is sent in a message, and is refused beside the bytes of
+  a stream; it arrived with all of them.
+- A program started in `/` is supplied one directory; it was supplied two of one name.
+- A rename that needs a copy (`EXDEV`: another volume, or a directory of what lies below in one whose
+  changes are kept apart) is `kal_err_not_supported`; it was reported as a failure of the device.
+- A message whose handles find no room, received through a queue, no longer waits for the queue's own lock.
+- A program is told its own name (`AT_EXECFN`), `/dev/fd/<n>/<name>`; it was told `/dev/fd/<n>`. One that is several
+  programs in one compares the last part with the name it is called by: every coreutils program of Ubuntu 26.04
+  ended with "Requested utility `21' does not match executable name" (openxlings/xlings#788).
+
+The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 607 held, 0 did not
+hold (Linux 6.8).
+
 ## What 0.28.6 adds (openkal 0.27.2)
 
 **A started program off the network, and a unit's processor time** (`src/process.cpp`, clause 7.25).

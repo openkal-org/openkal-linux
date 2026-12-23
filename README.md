@@ -1,58 +1,47 @@
 # openkal-linux
 
-The reference implementation of [openkal](https://github.com/openkal-org/openkal) for Linux,
-written on the kernel's own system-call interface: no C library beneath it, so a C library can be
-built above it.
+[openkal](https://github.com/openkal-org/openkal) on Linux, the reference implementation. It is written on the
+kernel's own system calls and uses no C library, so a C library can be built above it.
 
 ```toml
 [dependencies]
-openkal = "^0.27.2"
+openkal = "^0.27.4"
 
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = "^0.28.6"
+openkal-linux = "^0.28.7"
 ```
 
-| | |
-|---|---|
-| Release | 0.28.6, for openkal 0.27.2 |
-| Interfaces | every interface of `SURFACE.txt`, `openkal.event` (epoll, eventfd, pidfd) and `openkal.secret` (the Secret Service) among them |
-| Architectures | `x86_64`, `aarch64`, `i386` |
-| Dependencies | none at run time: the kernel's calling convention and layouts are in `src/sys.h` |
+Every interface of openkal is provided, on `x86_64`, `aarch64`, `riscv64` and `i386`. By default it borrows the
+program's runtime; with the feature `standalone` it is the whole environment of a program.
 
-## What it is
+Such a `standalone` program, started as process 1 under the name `init` where no `/proc` is mounted, is a machine's
+first program: a Linux needs nothing else in its initial files. The head of [src/first.cpp](src/first.cpp) states what
+it is told.
 
-- **Beneath a C library, not upon one.** A C library ported onto openkal defines `write`, `malloc`
-  and `open`; an implementation that called the host's would call the ported one and recurse.
-  This one references no C library symbol, and CI checks the objects' undefined symbols.
-- **The kernel's layouts.** A structure passed to the kernel has the kernel's layout, declared
-  here, not a C library's.
-- **Two arrangements.** By default it borrows the program's runtime (its entry and its threads).
-  The `standalone` feature makes it the whole environment: `_start`, thread-local storage from the
-  program's `PT_TLS`, and contexts by `clone`. `openkal-musl` declares it.
-- **Completion over readiness.** `openkal.event` performs the submitted operation inside the
-  caller's own `kal_event_wait` once epoll reports it; nothing watches between two waits.
+## What a start may ask for
+
+| Asked for | Made with | Needs |
+|---|---|---|
+| a unit that keeps its programs | a control group | the user's `systemd`, or a group handed to the program |
+| names, confinement, a network of its own | namespaces | Linux 5.12 |
+| images started like programs | a list of formats of the namespace | Linux 6.7 |
+| changes kept apart | an overlay | ext4, btrfs, xfs or f2fs; tmpfs from Linux 6.6 |
+
+None needs a privilege. What a system does not allow is not claimed, and a start that asks for it is refused.
+Ubuntu lets no ordinary program use a namespace it makes; there an administrator installs a helper once:
+
+```bash
+sudo okrun --prepare          # /usr/local/libexec/openkal-start, and the rule that lets it
+```
 
 ## Build and test
 
 ```bash
 mcpp build
-mcpp test                                    # this package's own suites
+mcpp test
 git clone https://github.com/openkal-org/openkal .spec
-bash .spec/tools/run-conformance.sh openkal-linux . full,optional,event
+bash .spec/tools/run-conformance.sh openkal-linux . full,optional,event,unit,apart
 ```
 
-The conformance suite is the specification's, the same one every implementation runs. Its
-`secret` feature writes into a store only with `OPENKAL_CONFORMANCE_SECRET=1`; CI gives it a
-scratch one (`tools/scratch-secret-service.sh`).
-
-## Documentation
-
-- [Design notes](docs/design.md): why no C library, the stack and region a context is given,
-  observable process units, the `standalone` feature, conformance and verification, and points of
-  interest for other implementations.
-- [Changes](docs/changes.md): what each release added, changed or fixed.
-- The specification: [openkal](https://github.com/openkal-org/openkal) (`SPEC.md`, `docs/model.md`).
-
-## License
-
+[Design notes](docs/design.md) say why it is built as it is, [changes](docs/changes.md) what each version changed.
 Apache-2.0.
