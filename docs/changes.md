@@ -13,6 +13,15 @@ Newest first, as the README kept them before it was shortened; the README states
 - **The helper** (`src/prepare.cpp`), for systems that let no ordinary program use a namespace it makes.
 - **A directory whose changes are kept apart** (`src/apart.cpp`, clause 7.30), and `KAL_FS_PROP_DURABLE_FLUSH`.
 - **When a file's entry last changed** (`kal_node_info::changed_ns`).
+- **A machine's first program** (`src/first.cpp`). A program for which this implementation is the whole
+  environment, started as process 1 under the name `init` where no `/proc` is mounted, is the first program
+  of a machine: it moves to a root in memory, mounts what a Linux has, raises the loopback, and takes what it
+  is to start from the shared tree of the tag `first`, a file `first` of lines (`place`, `memory`, `as`, `in`,
+  `with`, `run`; the head of `src/first.cpp` states them). The program runs on the machine's control port
+  where it has one, else its console, as the user named, in a control group of that user's where units are
+  kept; an ok image is run by this program, which is its loader. What is left is reaped, the end is said on
+  the console (`first: exit <n>` or `first: signal <n>`) and the machine is powered off. Started any other
+  way the program is what it was.
 - **A first program's units** (`src/unit.cpp`) are made in the group above the program's own,
   `openkal.program`, so that they have the controllers handed down.
 - **A send through a queue** (`src/event.cpp`, clause 7.24): tried when it is submitted, then at each report

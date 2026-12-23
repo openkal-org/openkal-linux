@@ -140,17 +140,6 @@ void release_memory() {
 
 // --- the parts of a view ---------------------------------------------------------------------
 
-okl_long raise_loopback() {
-    struct { char name[16]; short flags; char rest[22]; } request{ { 'l', 'o' }, 0, {} };
-    const okl_long s = sys(okl::nr_socket, okl::af_inet, okl::sock_dgram | okl::sock_cloexec, 0);
-    if (failed(s)) return s;
-    okl_long r = sys(okl::nr_ioctl, s, 0x8913 /* SIOCGIFFLAGS */, as(&request));
-    request.flags |= 1 /* IFF_UP */;
-    if (!failed(r)) r = sys(okl::nr_ioctl, s, 0x8914 /* SIOCSIFFLAGS */, as(&request));
-    sys(okl::nr_close, s);
-    return failed(r) ? r : 0;
-}
-
 // THE LIST OF PROGRAM FORMATS IS A NAMESPACE'S OWN FROM LINUX 6.7: an entry is made in
 // this one's alone. An image is known by its name's ending or by the mark an
 // identification carries (clause 12). The loader's file is opened as the entry is
@@ -216,23 +205,6 @@ struct making {
         return false;
     }
 };
-
-// `at' followed by `name', with every directory of it made.
-okl_long make_directories(const char* path) {
-    char p[okl::max_name + 32];
-    text t(p, sizeof p);
-    t << path;
-    if (!t.ok) return -okl::e_nametoolong;
-    for (char* s = p + 1;; ++s) {
-        if (*s != '/' && *s != 0) continue;
-        const char ended = *s;
-        *s = 0;
-        const okl_long r = sys(okl::nr_mkdirat, okl::at_fdcwd, as(p), 0755);
-        if (failed(r) && r != -okl::e_exist && r != -okl::e_rofs) return r;
-        *s = ended;
-        if (ended == 0) return 0;
-    }
-}
 
 // `/dev' of the program's own.
 void make_devices(making& m) {
@@ -495,6 +467,35 @@ way chosen() {
 }  // namespace
 
 namespace okl::view {
+
+// A network of one's own has a loopback that is down.
+okl_long raise_loopback() {
+    struct { char name[16]; short flags; char rest[22]; } request{ { 'l', 'o' }, 0, {} };
+    const okl_long s = sys(okl::nr_socket, okl::af_inet, okl::sock_dgram | okl::sock_cloexec, 0);
+    if (failed(s)) return s;
+    okl_long r = sys(okl::nr_ioctl, s, 0x8913 /* SIOCGIFFLAGS */, reinterpret_cast<okl_long>(&request));
+    request.flags |= 1 /* IFF_UP */;
+    if (!failed(r)) r = sys(okl::nr_ioctl, s, 0x8914 /* SIOCSIFFLAGS */, reinterpret_cast<okl_long>(&request));
+    sys(okl::nr_close, s);
+    return failed(r) ? r : 0;
+}
+
+// Every directory of `path' that is not there.
+okl_long make_directories(const char* path) {
+    char p[okl::max_name + 32];
+    text t(p, sizeof p);
+    t << path;
+    if (!t.ok) return -okl::e_nametoolong;
+    for (char* s = p + 1;; ++s) {
+        if (*s != '/' && *s != 0) continue;
+        const char ended = *s;
+        *s = 0;
+        const okl_long r = sys(okl::nr_mkdirat, okl::at_fdcwd, reinterpret_cast<okl_long>(p), 0755);
+        if (failed(r) && r != -okl::e_exist && r != -okl::e_rofs) return r;
+        *s = ended;
+        if (ended == 0) return 0;
+    }
+}
 
 // What an environment that makes no namespaces answers in one place or another.
 okl_long refused(okl_long r) {

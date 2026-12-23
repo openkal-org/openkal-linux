@@ -156,6 +156,9 @@ enum : okl_long {
     nr_unshare = 272, nr_setns = 308, nr_mount = 165, nr_umount2 = 166, nr_pivot_root = 155,
     nr_chdir = 80, nr_getgid = 104, nr_geteuid = 107, nr_getegid = 108, nr_getxattr = 191,
     nr_getsid = 124,
+    // A machine's first program (first.cpp).
+    nr_setuid = 105, nr_setgid = 106, nr_setgroups = 116, nr_sethostname = 170,
+    nr_sync = 162, nr_reboot = 169, nr_fchownat = 260, nr_chroot = 161,
 };
 
 #elif defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
@@ -334,6 +337,9 @@ enum : okl_long {
     nr_unshare = 97, nr_setns = 268, nr_mount = 40, nr_umount2 = 39, nr_pivot_root = 41,
     nr_chdir = 49, nr_getgid = 176, nr_geteuid = 175, nr_getegid = 177, nr_getxattr = 8,
     nr_getsid = 156,
+    // A machine's first program, as on the other architecture.
+    nr_setuid = 146, nr_setgid = 144, nr_setgroups = 159, nr_sethostname = 161,
+    nr_sync = 81, nr_reboot = 142, nr_fchownat = 54, nr_chroot = 51,
 #if defined(__riscv)
     // Only here: the instruction cache made to observe the data path's writes
     // (arch/riscv/include/uapi/asm/unistd.h, __NR_arch_specific_syscall + 15).
@@ -446,6 +452,9 @@ enum : okl_long {
     nr_unshare = 310, nr_setns = 346, nr_mount = 21, nr_umount2 = 52, nr_pivot_root = 217,
     nr_chdir = 12, nr_getgid = 200, nr_geteuid = 201, nr_getegid = 202, nr_getxattr = 229,
     nr_getsid = 147,
+    // A machine's first program; the user and group calls are the thirty-two bit ones.
+    nr_setuid = 213, nr_setgid = 214, nr_setgroups = 206, nr_sethostname = 74,
+    nr_sync = 36, nr_reboot = 88, nr_fchownat = 298, nr_chroot = 61,
     // Only here: the forms the functions below reach, and the thread pointer's
     // segment.
     nr_llseek = 140, nr_mmap2 = 192, nr_ftruncate64 = 194, nr_pread64_32 = 180,

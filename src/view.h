@@ -92,6 +92,8 @@ okl_long attach(okl_long tree, const char* at);                  // at a name; t
 okl_long read_only(okl_long directory, const char* name, okl_long flags);
 okl_long mount(const char* what, const char* at, const char* kind, okl_long flags, const char* options);
 okl_long refused(okl_long r);
+okl_long raise_loopback();                                        // the network's `lo', brought up
+okl_long make_directories(const char* path);                     // every one of `path' that is not there
 
 // This process's names and numbers mapped to themselves in the namespace it has just entered, or `inside' for
 // both.

@@ -14,6 +14,10 @@ openkal-linux = "^0.28.7"
 Every interface of openkal is provided, on `x86_64`, `aarch64`, `riscv64` and `i386`. By default it borrows the
 program's runtime; with the feature `standalone` it is the whole environment of a program.
 
+Such a `standalone` program, started as process 1 under the name `init` where no `/proc` is mounted, is a machine's
+first program: a Linux needs nothing else in its initial files. The head of [src/first.cpp](src/first.cpp) states what
+it is told.
+
 ## What a start may ask for
 
 | Asked for | Made with | Needs |
