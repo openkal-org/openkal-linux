@@ -358,8 +358,11 @@ int okl_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
     int carried[kMaxHandles];
     for (kal_uintptr i = 0; i < count; ++i) {
         if (handles[i].kind == KAL_KIND_CONN) return kal_err_invalid;
+        if (handles[i].kind == KAL_KIND_JOB) return kal_err_not_supported;
         carried[i] = descriptor_of(handles[i]);
         if (carried[i] < 0) return kal_err_invalid;
+        // The convention has no place for what a directory may not do.
+        if (handles[i].kind == KAL_KIND_DIR && okl::rights::of(carried[i]) != 0) return kal_err_not_supported;
     }
     kiovec iov[1] = { { const_cast<void*>(bytes), len } };
     alignas(okl_uptr) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];

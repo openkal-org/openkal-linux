@@ -16,7 +16,8 @@ Newest first, as the README kept them before it was shortened; the README states
 
 Corrected:
 
-- A directory with fewer rights keeps them when it is sent in a message; it arrived with all of them.
+- A directory with fewer rights keeps them when it is sent in a message, and is refused beside the bytes of
+  a stream; it arrived with all of them.
 - A program started in `/` is supplied one directory; it was supplied two of one name.
 
 The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart`: 557 held, 0 did not
