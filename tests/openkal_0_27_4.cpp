@@ -1,4 +1,4 @@
-// What openkal-linux 0.29 does for openkal 0.27.4, as this kernel does it, observed with programs that know
+// What openkal-linux 0.28.7 does for openkal 0.27.4, as this kernel does it, observed with programs that know
 // nothing of openkal: the system's shell and what it starts.
 //
 // A GRANT IS FOUND AT ITS NAME (clause 7.27) by a shell, over a directory whose changes are kept apart

@@ -8,7 +8,7 @@ kernel's own system calls and uses no C library, so a C library can be built abo
 openkal = "^0.27.4"
 
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = "^0.29.0"
+openkal-linux = "^0.28.7"
 ```
 
 Every interface of openkal is provided, on `x86_64`, `aarch64`, `riscv64` and `i386`. By default it borrows the

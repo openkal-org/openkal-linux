@@ -197,7 +197,7 @@ jobs:
           bash tools/scratch-secret-service.sh start "$RUNNER_TEMP/secret-service" \
             | sed -E "s/^export ([A-Z_]+)='?([^']*)'?$/\1=\2/" >> "$GITHUB_ENV"
 
-      # THE USER'S OWN SERVICE MANAGER (0.29.0). A unit that keeps its programs is a
+      # THE USER'S OWN SERVICE MANAGER (0.28.7). A unit that keeps its programs is a
       # control group asked of it, and a job has none until its user is said to stay.
       # The job itself runs in a part of the hierarchy that is the system's, as a
       # login over a network does.
@@ -238,7 +238,7 @@ jobs:
           # this system does not allow is refused and not ignored.
           bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart
 
-      # THE SAME SYSTEM, PREPARED ONCE (0.29.0, src/prepare.cpp). A program for which
+      # THE SAME SYSTEM, PREPARED ONCE (0.28.7, src/prepare.cpp). A program for which
       # this implementation is the whole environment is the helper a start asks where
       # its user may use no namespace; an administrator installs it, with the rule of
       # the security module that lets it.
