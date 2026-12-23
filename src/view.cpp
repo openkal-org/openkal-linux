@@ -294,6 +294,8 @@ void arrange(making& m, int* tree) {
     }
     for (okl_u32 i = first; i < m.o.count; ++i) {
         const char* name = m.name(i);
+        // The directory there already, `/' above all, by which a program that asks finds the rest.
+        if (!m.confined() && !m.o.grants[i].read_only && same_node(m.o.grants[i].directory, name)) continue;
         char p[okl::max_name + 32];
         text t(p, sizeof p);
         t << m.at << name;

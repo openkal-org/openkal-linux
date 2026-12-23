@@ -9,7 +9,7 @@ Newest first, as the README kept them before it was shortened; the README states
   `_reference` and `kal_process_name` are provided for every unit.
 - **What a started program is shown** (`src/view.cpp`, clauses 7.27 to 7.29): `KAL_SPAWN_GRANT_NAMES`, with
   `KAL_SPAWN_CONFINE` a process space of its own, `KAL_SPAWN_OWN_NETWORK`, `KAL_SPAWN_STARTS_IMAGES`.
-  A start may carry 64 grants instead of 16.
+  A start may carry 64 grants instead of 16. One that is found at its name already is left as it is, `/` too.
 - **The helper** (`src/prepare.cpp`), for systems that let no ordinary program use a namespace it makes.
 - **A directory whose changes are kept apart** (`src/apart.cpp`, clause 7.30), and `KAL_FS_PROP_DURABLE_FLUSH`.
 - **When a file's entry last changed** (`kal_node_info::changed_ns`).
@@ -29,7 +29,7 @@ Corrected:
   programs in one compares the last part with the name it is called by: every coreutils program of Ubuntu 26.04
   ended with "Requested utility `21' does not match executable name" (openxlings/xlings#788).
 
-The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 605 held, 0 did not
+The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 607 held, 0 did not
 hold (Linux 6.8).
 
 ## What 0.28.6 adds (openkal 0.27.2)
