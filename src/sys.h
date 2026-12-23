@@ -585,7 +585,8 @@ inline int translate(okl_long r) {
         case e_nospc: case e_fbig: case e_dquot:
         case e_2big:                                     return 5;  // kal_err_no_space
         case e_acces: case e_perm: case e_rofs:          return 6;  // kal_err_permission
-        case e_nosys: case e_opnotsupp:                  return 7;  // kal_err_not_supported
+        // e_xdev: a name in another volume, which only a copy reaches.
+        case e_nosys: case e_opnotsupp: case e_xdev:     return 7;  // kal_err_not_supported
         case e_pipe: case e_connreset:                   return 8;  // kal_err_closed
         case e_noent: case e_child: case e_nodev:        return 9;  // kal_err_not_found
         case e_exist: case e_busy:                       return 10; // kal_err_exists

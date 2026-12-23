@@ -1186,7 +1186,6 @@ int kal_fs_hard_link(kal_dir from, const char* a, kal_uintptr alen,
     if ((st.mode & okl::s_ifmt) == okl::s_ifdir) return kal_err_is_directory;
     const okl_long r = okl::sys(okl::nr_linkat, f, reinterpret_cast<okl_long>(ta.buf),
                                 t2, reinterpret_cast<okl_long>(tb.buf), 0);
-    if (r == -okl::e_xdev) return kal_err_not_supported;
     if (okl::failed(r)) return okl::translate(r);
     wrote(t2, b, blen);
     return kal_ok;

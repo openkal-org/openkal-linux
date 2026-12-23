@@ -69,6 +69,10 @@ The overlay is mounted `volatile`. Without that the kernel writes the whole volu
 one is released, which took seconds beside a build; with it a directory is made in 3 to 10 ms and
 released in less than 1 ms. Such a directory therefore does not claim `KAL_FS_PROP_DURABLE_FLUSH`.
 
+A directory of what lies below is renamed only by copying it: the kernel records a rename where a privileged
+program mounted the overlay, and answers `EXDEV` elsewhere. `kal_fs_rename` says `kal_err_not_supported`, as
+between two volumes, and a program that opens files by itself meets the same answer as on another volume.
+
 ## Why it does not use a C library
 
 Version 0.4 of this implementation was written upon the C library of the host,

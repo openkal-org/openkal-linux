@@ -19,6 +19,8 @@ Corrected:
 - A directory with fewer rights keeps them when it is sent in a message, and is refused beside the bytes of
   a stream; it arrived with all of them.
 - A program started in `/` is supplied one directory; it was supplied two of one name.
+- A rename that needs a copy (`EXDEV`: another volume, or a directory of what lies below in one whose
+  changes are kept apart) is `kal_err_not_supported`; it was reported as a failure of the device.
 
 The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart`: 557 held, 0 did not
 hold (linked statically, Linux 6.8); with a service manager on Linux 6.12: 550 held, 0 did not hold.
