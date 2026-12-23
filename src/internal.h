@@ -34,9 +34,12 @@ int okl_net_shutdown(kal_conn c, int direction);
 void okl_net_close(kal_conn c);
 void okl_net_close_listener(kal_listener l);
 
+// conn.cpp: kal_conn_send; where `wait' is false, kal_err_again for what the peer has no room for yet
+int okl_conn_send(kal_conn c, const kal_message* m, kal_uintptr* sent, bool wait);
+
 // channel.cpp: the message shapes, and the stream with handles
 int okl_channel_pair(kal_conn* a, kal_conn* b);
-int okl_channel_send(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count);
+int okl_channel_send(kal_conn c, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count, bool wait);
 int okl_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* len,
                         kal_handle* handles, kal_uintptr slots, kal_uintptr* count);
 void okl_channel_close(kal_conn c);
@@ -48,11 +51,15 @@ int okl_channel_accept(kal_listener l, kal_conn* out);
 int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out);
 void okl_channel_listener_close(kal_listener l);
 int okl_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
-                    kal_uintptr* sent);
+                    kal_uintptr* sent, bool wait);
 int okl_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
                        kal_handle* handles, kal_uintptr slots, kal_uintptr* count);
 bool okl_is_message_conn(int fd);
 kal_uintptr okl_conn_max_handles(void);
+
+// handle.cpp: kal_close of a handle no queue can hold an operation upon, as one just received is; a queue
+// performs a receive with its lock held (event.cpp)
+void okl_release(kal_handle h);
 
 // Each interface's properties (kal_props).
 kal_uintptr okl_random_props(void);

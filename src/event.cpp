@@ -16,7 +16,8 @@
 // what the descriptor has room for at each report --- `sendto' with MSG_DONTWAIT on a socket until
 // it would wait, at most PIPE_BUF bytes on a pipe, the room a pipe reported writable is guaranteed
 // to have --- and keeps its place, so it completes once with the whole buffer or with the
-// condition that stopped it, as kal_stream_write does (clauses 7.4, 7.24). A regular file is never
+// condition that stopped it, as kal_stream_write does (clauses 7.4, 7.24). A send is one packet or
+// one call, tried at submission and then at each report until the peer has room. A regular file is never
 // reported by epoll (EPERM at registration): its operation is performed at submission, which a
 // disk transfer is in every environment.
 //
@@ -38,7 +39,7 @@ namespace {
 constexpr unsigned kMagic = 0x6b65766eu;   // "kevn"
 constexpr kal_uintptr kPipeBuf = 4096;     // PIPE_BUF: what a writable pipe has room for
 
-enum class op_kind : unsigned { read, write, recv, accept, exit };
+enum class op_kind : unsigned { read, write, recv, send, accept, exit };
 
 struct op {
     bool          used = false;
@@ -108,7 +109,7 @@ bool finish(queue* q, kal_u64 tag, kal_intptr result, kal_uintptr word = 0, kal_
     return true;
 }
 
-bool reads(op_kind k) { return k != op_kind::write; }
+bool reads(op_kind k) { return k != op_kind::write && k != op_kind::send; }
 
 // What the epoll set asks of `fd': the union of what its operations wait for.
 unsigned interest(queue* q, int fd) {
@@ -182,6 +183,13 @@ void perform(queue* q, op& o) {
             count = e == kal_ok ? o.msg->count : 0;
             break;
         }
+        case op_kind::send: {
+            kal_uintptr sent = 0;
+            const int e = okl_conn_send(kal_conn{ o.word }, o.msg, &sent, false);
+            if (e == kal_err_again) return;   // the peer reads first: the next report
+            result = e == kal_ok ? static_cast<kal_intptr>(sent) : -e;
+            break;
+        }
         case op_kind::accept: {
             kal_conn c{};
             const int e = kal_conn_accept(kal_listener{ o.word }, &c);
@@ -230,6 +238,15 @@ int submit(kal_event qh, op o) {
     const unsigned was = interest(q, o.fd);
     o.used = true;
     q->ops[slot] = o;
+    if (o.kind == op_kind::send) {
+        // Most peers have room, and a set reports a socket writable only once most of its room is.
+        perform(q, q->ops[slot]);
+        if (!q->ops[slot].used) {
+            spin_unlock(q->lock);
+            ring(q);
+            return kal_ok;
+        }
+    }
     const unsigned now = interest(q, o.fd);
     okl::kepoll_event ev{ now, static_cast<okl_u64>(o.fd) };
     const okl_long r = okl::sys(okl::nr_epoll_ctl, q->ep, was == 0 ? okl::epoll_ctl_add : okl::epoll_ctl_mod,
@@ -288,7 +305,8 @@ kal_uintptr event_props() {
         if (!okl::failed(fd)) okl::sys(okl::nr_close, fd);
         __atomic_store_n(&exits, okl::failed(fd) ? 0 : 1, __ATOMIC_RELEASE);
     }
-    return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_MESSAGE | KAL_EVENT_PROP_FILE | KAL_EVENT_PROP_TERMINAL
+    return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_MESSAGE | KAL_EVENT_PROP_SEND | KAL_EVENT_PROP_FILE
+         | KAL_EVENT_PROP_TERMINAL
          | (__atomic_load_n(&exits, __ATOMIC_ACQUIRE) ? KAL_EVENT_PROP_EXIT : 0);
 }
 
@@ -354,6 +372,13 @@ int kal_event_recv(kal_event q, kal_conn c, kal_message* m, kal_u64 tag) {
     if (!m || m->size < sizeof(kal_message)) return kal_err_invalid;
     op o;
     o.kind = op_kind::recv; o.tag = tag; o.fd = okl::unpack(c.h); o.word = c.h; o.msg = m;
+    return submit(q, o);
+}
+
+int kal_event_send(kal_event q, kal_conn c, const kal_message* m, kal_u64 tag) {
+    if (!m || m->size < sizeof(kal_message)) return kal_err_invalid;
+    op o;
+    o.kind = op_kind::send; o.tag = tag; o.fd = okl::unpack(c.h); o.word = c.h; o.msg = const_cast<kal_message*>(m);
     return submit(q, o);
 }
 

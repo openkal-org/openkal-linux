@@ -13,6 +13,8 @@ Newest first, as the README kept them before it was shortened; the README states
 - **The helper** (`src/prepare.cpp`), for systems that let no ordinary program use a namespace it makes.
 - **A directory whose changes are kept apart** (`src/apart.cpp`, clause 7.30), and `KAL_FS_PROP_DURABLE_FLUSH`.
 - **When a file's entry last changed** (`kal_node_info::changed_ns`).
+- **A send through a queue** (`src/event.cpp`, clause 7.24): tried when it is submitted, then at each report
+  until the peer has room.
 
 Corrected:
 
@@ -21,9 +23,10 @@ Corrected:
 - A program started in `/` is supplied one directory; it was supplied two of one name.
 - A rename that needs a copy (`EXDEV`: another volume, or a directory of what lies below in one whose
   changes are kept apart) is `kal_err_not_supported`; it was reported as a failure of the device.
+- A message whose handles find no room, received through a queue, no longer waits for the queue's own lock.
 
-The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart`: 557 held, 0 did not
-hold (linked statically, Linux 6.8); with a service manager on Linux 6.12: 550 held, 0 did not hold.
+The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 583 held, 0 did not
+hold (Linux 6.8).
 
 ## What 0.28.6 adds (openkal 0.27.2)
 

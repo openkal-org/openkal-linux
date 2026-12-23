@@ -29,6 +29,7 @@
 #include "rights.h"
 #include "apart.h"
 #include "unit.h"
+#include "internal.h"
 #include <openkal/conn.h>
 #include <openkal/types.h>
 
@@ -152,7 +153,7 @@ int okl_channel_pair(kal_conn* a, kal_conn* b) {
 }
 
 int okl_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
-                     const kal_handle* handles, kal_uintptr count) {
+                     const kal_handle* handles, kal_uintptr count, bool wait) {
     const int fd = okl::unpack(c.h);
     if (fd < 0 || (len > 0 && bytes == nullptr) || (count > 0 && handles == nullptr)) return kal_err_invalid;
     if (len > kMaxBytes || count > kMaxHandles) return kal_err_invalid;
@@ -190,7 +191,7 @@ int okl_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
     }
     okl_long r;
     do {
-        r = okl::sys(okl::nr_sendmsg, fd, reinterpret_cast<okl_long>(&m), msg_nosignal);
+        r = okl::sys(okl::nr_sendmsg, fd, reinterpret_cast<okl_long>(&m), msg_nosignal | (wait ? 0 : okl::msg_dontwait));
     } while (okl::interrupted(r));
     return okl::failed(r) ? okl::translate(r) : kal_ok;
 }
@@ -257,7 +258,7 @@ int okl_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
     }
     if (whole && made == n) return kal_ok;
     for (; at < got; ++at) okl::sys(okl::nr_close, received[at]);
-    for (kal_uintptr i = 0; i < made; ++i) kal_close(handles[i]);
+    for (kal_uintptr i = 0; i < made; ++i) okl_release(handles[i]);
     return whole ? kal_err_no_memory : kal_err_io;
 }
 
@@ -351,7 +352,7 @@ void okl_channel_listener_close(kal_listener l) {
 // protocol on a local socket uses. A stream, a directory, a file or an owned stream may be conveyed; a
 // connection is openkal's own (a message shape carries it).
 int okl_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
-                    kal_uintptr* sent) {
+                    kal_uintptr* sent, bool wait) {
     if (fd < 0 || sent == nullptr || (len > 0 && bytes == nullptr) || (count > 0 && handles == nullptr))
         return kal_err_invalid;
     if (count > kMaxHandles || (count > 0 && len == 0)) return kal_err_invalid;
@@ -381,7 +382,7 @@ int okl_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
     }
     okl_long r;
     do {
-        r = okl::sys(okl::nr_sendmsg, fd, reinterpret_cast<okl_long>(&m), msg_nosignal);
+        r = okl::sys(okl::nr_sendmsg, fd, reinterpret_cast<okl_long>(&m), msg_nosignal | (wait ? 0 : okl::msg_dontwait));
     } while (okl::interrupted(r));
     if (okl::failed(r)) return okl::translate(r);
     *sent = static_cast<kal_uintptr>(r);

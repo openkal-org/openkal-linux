@@ -236,7 +236,7 @@ jobs:
           # `unit' and `apart' (openkal 0.27.4) are outside it as well: one row of the
           # family each provides them. Without the helper the suite observes that what
           # this system does not allow is refused and not ignored.
-          bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart
+          bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart,send
 
       # THE SAME SYSTEM, PREPARED ONCE (0.28.7, src/prepare.cpp). A program for which
       # this implementation is the whole environment is the helper a start asks where
@@ -261,7 +261,7 @@ jobs:
         run: |
           set -euo pipefail
           env -u MTEST OPENKAL_CONFORMANCE_SUITE_FLAGS=-static \
-            bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart | tee views.log
+            bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart,send | tee views.log
           missing=0
           while IFS= read -r what; do
             grep -qxF "  held         [behaviour] $what" views.log || { echo "::error::not observed to hold: $what"; missing=1; }
