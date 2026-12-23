@@ -2117,7 +2117,7 @@ static kal_uintptr shown_props() {
 // origin, so a unit declared there could not be told from another's.
 kal_uintptr okl_process_props(void) {
     return (units_observable() ? KAL_PROCESS_PROP_JOB_OBSERVE : 0u)
-         | KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_STREAM_PASSING
+         | KAL_PROCESS_PROP_TERMINATE | KAL_PROCESS_PROP_TERMINATE_ASKS | KAL_PROCESS_PROP_STREAM_PASSING
          | KAL_PROCESS_PROP_EXIT_STATUS
          | KAL_PROCESS_PROP_PIPE | KAL_PROCESS_PROP_GRANT_DIR
          | KAL_PROCESS_PROP_BOUND_LIFETIME

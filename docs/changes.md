@@ -15,6 +15,7 @@ Newest first, as the README kept them before it was shortened; the README states
 - **When a file's entry last changed** (`kal_node_info::changed_ns`).
 - **A send through a queue** (`src/event.cpp`, clause 7.24): tried when it is submitted, then at each report
   until the peer has room.
+- `KAL_PROCESS_PROP_TERMINATE_ASKS` (clause 7.31) is claimed: the request is the signal it was.
 
 Corrected:
 
@@ -25,7 +26,7 @@ Corrected:
   changes are kept apart) is `kal_err_not_supported`; it was reported as a failure of the device.
 - A message whose handles find no room, received through a queue, no longer waits for the queue's own lock.
 
-The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 583 held, 0 did not
+The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 582 held, 0 did not
 hold (Linux 6.8).
 
 ## What 0.28.6 adds (openkal 0.27.2)
