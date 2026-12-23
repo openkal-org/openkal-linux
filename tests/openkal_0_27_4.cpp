@@ -412,22 +412,41 @@ UTest units{"a_kept_unit_holds_what_left_its_group_and_session", [] {
     }
 
     // A limit is the kernel's as well where it accounts for memory, so a program that takes its memory at once
-    // does not get far.
+    // does not get far. EACH OF SEVERAL IS SAID TO HAVE BEEN ENDED FOR IT, though the manager removes a unit's group,
+    // and with it the count of what the kernel ended there, as soon as its last program has gone; and one that was
+    // ended by a signal, or by its holder, is not.
     if (fs::exists("/usr/bin/python3") && text_of("/sys/fs/cgroup/cgroup.controllers").find("memory") != std::string::npos) {
-        kal_job small{};
-        shell taker;
-        taker.unit = &small;
-        taker.flags = kal::process::keep_unit_flag.bits;
-        kal_process p{};
-        expect(taker.start("sleep 0.3; exec python3 -c 'b = [b\"x\" * (1 << 24) for i in range(32)]; print(len(b))'", p, mine) == kal_ok);
-        expect(kal_process_job_limit(small, kal::process::limit_memory, 128u << 20) == kal_ok) << "a limit is placed";
-        kal_process_wait(p, &st, &te);
-        char b[256];
-        const kal_intptr n_said = kal_stream_read(mine, b, sizeof b);
-        expect(te == kal::process::terminated_limit && n_said == 0) << "a unit that exceeds it is ended for it, and has not finished (" << te << ", " << st << "): " << std::string(b, n_said > 0 ? static_cast<std::size_t>(n_said) : 0);
-        kal::process::close_pipe(mine);
-        kal::process::close(p);
-        kal::process::close(small);
+        struct limited { kal_job unit{}; kal_process program{}; kal_stream says{}; };
+        const auto begin = [&](limited& l, const std::string& what) {
+            shell s;
+            s.unit = &l.unit;
+            s.flags = kal::process::keep_unit_flag.bits;
+            return s.start(what, l.program, l.says) == kal_ok
+                && kal_process_job_limit(l.unit, kal::process::limit_memory, 64u << 20) == kal_ok;
+        };
+        const auto end = [&](limited& l) {
+            st = te = -1;
+            kal_process_wait(l.program, &st, &te);
+            kal::process::close_pipe(l.says);
+            kal::process::close(l.program);
+            kal::process::close(l.unit);
+        };
+        limited takers[8];
+        for (auto& l : takers) expect(begin(l, "sleep 0.5; exec python3 -c 'b = [b\"x\" * (1 << 24) for i in range(16)]; print(len(b))'")) << "a limit is placed";
+        for (auto& l : takers) {
+            char b[256];
+            const kal_intptr n_said = kal_stream_read(l.says, b, sizeof b);
+            end(l);
+            expect(te == kal::process::terminated_limit && n_said == 0) << "a unit that exceeds it is ended for it, and has not finished (" << te << ", " << st << "): " << std::string(b, n_said > 0 ? static_cast<std::size_t>(n_said) : 0);
+        }
+        kal_time_sleep(1000000000);   // twice what lies between two looks at the counts
+        limited signalled, ended;
+        expect(begin(signalled, "sleep 0.7; kill -9 $$") && begin(ended, "sleep 30"));
+        expect(kal_process_job_terminate(ended.unit) == kal_ok);
+        end(ended);
+        expect(te == 1) << "one its holder ended is not: " << te;
+        end(signalled);
+        expect(te == 1 && st == 9) << "nor one that a signal ended: " << te << ", " << st;
     }
 }};
 

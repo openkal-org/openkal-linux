@@ -270,7 +270,10 @@ struct row {
     bool        used;
     int         directory;   // -1: the group was gone when the start returned
     int         events;      // `memory.events', once a ceiling was placed
+    int         above;       // and the one of the group the manager's scope is in
+    okl_i64     before;      // what that one counted when the unit's own counted nothing
     bool        reached;     // the kernel ended the unit at its ceiling
+    bool        ended_here;  // this program ended it
     okl_long    leader;
 };
 row g_rows[kRows];
@@ -290,7 +293,7 @@ kal_uintptr add(int directory, okl_long leader) {
     for (int i = 0; i < kRows; ++i) {
         row& r = g_rows[i];
         if (r.used) continue;
-        r = row{ (r.generation + 1) & kGenerations, true, directory, -1, false, leader };
+        r = row{ (r.generation + 1) & kGenerations, true, directory, -1, -1, 0, false, false, leader };
         return kKept | (r.generation << 8) | static_cast<kal_uintptr>(i);
     }
     return 0;
@@ -325,6 +328,27 @@ bool value_of(okl_long dir, const char* file, const char* key, okl_u64& out) {
         ++i;
     }
     return false;
+}
+
+// How many programs the kernel has ended for memory in a group and beneath it, as its `memory.events'
+// counts them; -1 where the group is gone.
+okl_i64 ended_for_memory(int events) {
+    char b[256];
+    const okl_long n = events < 0 ? -1 : okl::pread(events, b, sizeof b, 0);
+    if (n <= 0) return -1;
+    static constexpr char key[] = "oom_kill ";
+    okl_i64 count = 0;
+    for (okl_long i = 0; i + 9 < n; ++i) {
+        okl_long k = 0;
+        while (k < 9 && b[i + k] == key[k]) ++k;
+        for (okl_long at = i + 9; k == 9 && at < n && b[at] >= '0' && b[at] <= '9'; ++at) count = count * 10 + (b[at] - '0');
+    }
+    return count;
+}
+
+void drop(int& fd) {
+    if (fd >= 0) sys(okl::nr_close, fd);
+    fd = -1;
 }
 
 bool is_reaper(okl_u64 pid) {
@@ -522,6 +546,10 @@ int pause(kal_uintptr word, bool on) {
 int terminate(kal_uintptr word) {
     const int dir = directory(word);
     if (dir < 0) return kal_ok;
+    {
+        locked hold;
+        if (row* r = row_of(word)) r->ended_here = true;
+    }
     const okl_long r = write_text(dir, "cgroup.kill", "1");   // Linux 5.14
     if (r != -e_noent) return r == 0 || r == -e_nodev ? kal_ok : translate(r);
     // One by one before that, stopped first so that none starts another.
@@ -587,29 +615,40 @@ void ceiling(kal_uintptr word, okl_u64 bytes) {
     write_text(dir, "memory.oom.group", "1");   // the unit ends whole (process.h)
     write_text(dir, "memory.swap.max", bytes == 0 ? "max" : "0");
     if (failed(write_text(dir, "memory.max", value)) || bytes == 0) return;
-    const okl_long fd = openat(dir, as("memory.events"), o_rdonly | o_cloexec);
-    if (failed(fd)) return;
+    const okl_long own = openat(dir, as("memory.events"), o_rdonly | o_cloexec);
+    if (failed(own)) return;
+    // The unit is a group beneath the manager's scope, which goes with it; what the scope is in stays.
+    const okl_long above = chosen() == by_manager ? openat(dir, as("../../memory.events"), o_rdonly | o_cloexec) : -1;
     locked hold;
     row* r = row_of(word);
-    if (r != nullptr && r->events < 0) r->events = static_cast<int>(fd);
-    else sys(nr_close, fd);
+    if (r == nullptr || r->events >= 0) {
+        sys(nr_close, own);
+        if (!failed(above)) sys(nr_close, above);
+        return;
+    }
+    r->events = static_cast<int>(own);
+    r->above = failed(above) ? -1 : static_cast<int>(above);
+    r->before = ended_for_memory(r->above);
 }
 
-// Remembered once seen: the group's files go with its last program.
+// THE GROUP'S FILES GO WITH ITS LAST PROGRAM, and the manager may have removed them before the kernel's
+// word that they changed was read (it says so at most every ten milliseconds). The group above counts what
+// was ended beneath it, and stays: where the unit's own count is gone, one that has risen since the two were
+// last read is the unit's. They are read at least twice a second (process.cpp), the one above first, so that
+// what it had counted by then, and the unit's own had not, is another's. Decided once.
 bool exceeded(kal_uintptr word) {
     locked hold;
     row* r = row_of(word);
     if (r == nullptr || r->events < 0 || r->reached) return r != nullptr && r->reached;
-    char b[256];
-    const okl_long n = pread(r->events, b, sizeof b - 1, 0);
-    if (n <= 0) return false;
-    b[n] = 0;
-    static constexpr char key[] = "oom_kill ";
-    for (okl_long i = 0; i + 9 < n; ++i) {
-        okl_long k = 0;
-        while (k < 9 && b[i + k] == key[k]) ++k;
-        if (k == 9 && b[i + 9] != '0') r->reached = true;
+    const okl_i64 above = ended_for_memory(r->above), own = ended_for_memory(r->events);
+    if (own >= 0) {
+        r->reached = own > 0;
+        r->before = above;
+        return r->reached;
     }
+    r->reached = !r->ended_here && above > r->before;
+    drop(r->events);
+    drop(r->above);
     return r->reached;
 }
 
@@ -622,7 +661,7 @@ void wait_for_ceiling(okl_u64 ns) {
     }
     ktimespec ts{ static_cast<okl_i64>(ns / 1000000000ull), static_cast<okl_i64>(ns % 1000000000ull) };
     sys(nr_ppoll, as(at), n, as(&ts), 0, 0);
-    // A group that is gone is ready for ever: it is asked once more, and no longer.
+    // A group that is gone is ready for ever: asked, it is asked no longer.
     for (int i = 0; i < n; ++i) {
         if (at[i].revents == 0) continue;
         kal_uintptr word = 0;
@@ -631,11 +670,7 @@ void wait_for_ceiling(okl_u64 ns) {
             for (int k = 0; k < kRows; ++k)
                 if (g_rows[k].used && g_rows[k].events == at[i].fd) word = kKept | (g_rows[k].generation << 8) | static_cast<kal_uintptr>(k);
         }
-        if (word == 0 || exceeded(word)) continue;
-        char b[8];
-        locked hold;
-        row* r = row_of(word);
-        if (r != nullptr && r->events == at[i].fd && failed(pread(r->events, b, sizeof b, 0))) { sys(nr_close, r->events); r->events = -1; }
+        if (word != 0) exceeded(word);
     }
 }
 
@@ -752,16 +787,18 @@ kal_uintptr received(int directory) {
 }
 
 void close(kal_uintptr word) {
-    int dir = -1, events = -1;
+    int dir = -1, events = -1, above = -1;
     {
         locked hold;
         row* r = row_of(word);
         if (r == nullptr) return;
         dir = r->directory;
         events = r->events;
+        above = r->above;
         r->used = false;
     }
-    if (events >= 0) sys(nr_close, events);
+    drop(events);
+    drop(above);
     if (dir < 0) return;
     // One made beneath this program's own group has no manager to remove it. A group
     // that holds a program is not removed by the attempt.
