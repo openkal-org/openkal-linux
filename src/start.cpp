@@ -22,6 +22,7 @@
 
 #include "sys.h"
 #include "tls.h"
+#include "view.h"
 #include <openkal/memory.h>
 #include <openkal/abort.h>
 
@@ -135,6 +136,10 @@ extern "C" [[noreturn]] void __okl_start_c(long* sp) {
     char** argv = reinterpret_cast<char**>(sp + 1);
     char** envp = argv + argc + 1;
     okl::record(argc, argv, envp);
+
+    // Started under the helper's name it is the helper, and not the program it was
+    // linked for (view.h).
+    if (argc > 1 && okl::equal(argv[0], "openkal-start")) okl::view::help(argv, envp);
 
     // The thread pointer must exist before anything that has thread-local
     // state runs, which includes the C library's own initialisation.

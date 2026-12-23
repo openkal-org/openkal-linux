@@ -2,6 +2,26 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.29.0 adds (openkal 0.27.4)
+
+- **A unit that keeps its programs** (`src/unit.cpp`, clause 7.26): a control group, from the user's
+  service manager or beneath the program's own. `kal_process_job_members`, `_pause`, `_resume`,
+  `_reference` and `kal_process_name` are provided for every unit.
+- **What a started program is shown** (`src/view.cpp`, clauses 7.27 to 7.29): `KAL_SPAWN_GRANT_NAMES`, with
+  `KAL_SPAWN_CONFINE` a process space of its own, `KAL_SPAWN_OWN_NETWORK`, `KAL_SPAWN_STARTS_IMAGES`.
+  A start may carry 64 grants instead of 16.
+- **The helper** (`src/prepare.cpp`), for systems that let no ordinary program use a namespace it makes.
+- **A directory whose changes are kept apart** (`src/apart.cpp`, clause 7.30), and `KAL_FS_PROP_DURABLE_FLUSH`.
+- **When a file's entry last changed** (`kal_node_info::changed_ns`).
+
+Corrected:
+
+- A directory with fewer rights keeps them when it is sent in a message; it arrived with all of them.
+- A program started in `/` is supplied one directory; it was supplied two of one name.
+
+The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart`: 557 held, 0 did not
+hold (linked statically, Linux 6.8); with a service manager on Linux 6.12: 550 held, 0 did not hold.
+
 ## What 0.28.6 adds (openkal 0.27.2)
 
 **A started program off the network, and a unit's processor time** (`src/process.cpp`, clause 7.25).

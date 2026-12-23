@@ -1,5 +1,5 @@
-// A build of this implementation for an architecture the building machine does not run natively
-// runs: built standalone by tools/arch-check.sh, run on the machine that built it (i386: clause 5.5
+// A build of this implementation for an architecture runs, those the building machine does not run
+// natively above all: built standalone by tools/arch-check.sh, run on the machine that built it (i386: clause 5.5
 // of the specification, a thirty-two bit word with sixty-four bit positions and times) or under
 // qemu's user-mode translator (riscv64). What differs between architectures is each a check: the
 // gate and its numbers (a file past four gibibytes, a directory opened and listed, a rename), the
@@ -28,8 +28,17 @@ constexpr unsigned char answer_code[] = { 0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3 };
 constexpr kal_uintptr word = 8;
 // li a0, 42; ret
 constexpr unsigned char answer_code[] = { 0x13, 0x05, 0xa0, 0x02, 0x67, 0x80, 0x00, 0x00 };
+#elif defined(__x86_64__)
+#define OKL_ARCH "x86_64"
+constexpr kal_uintptr word = 8;
+constexpr unsigned char answer_code[] = { 0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3 };
+#elif defined(__aarch64__)
+#define OKL_ARCH "aarch64"
+constexpr kal_uintptr word = 8;
+// mov w0, #42; ret
+constexpr unsigned char answer_code[] = { 0x40, 0x05, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6 };
 #else
-#error "tests/arch/runs.cpp is built for i386 and riscv64 (tools/arch-check.sh)"
+#error "tests/arch/runs.cpp is built for i386, riscv64, x86_64 and aarch64 (tools/arch-check.sh)"
 #endif
 
 static int failures = 0;

@@ -14,13 +14,23 @@
 //
 // and the descriptors travel beside it in that order.
 //
+// Two things more travel with a directory (openkal 0.27.4), as bits above its kind:
+// the rights it was attenuated to, which the receiver's handle has as well, and that
+// two descriptors of its own follow it, the namespaces of one kept apart (apart.cpp).
+// A receiver of an earlier version finds a kind it does not know, and refuses the
+// packet rather than hold the directory with more than its sender had.
+//
 // A MESSAGE THAT DOES NOT FIT STAYS. Its size is learnt without taking it: a
 // peek of its first words with MSG_TRUNC answers the packet's whole length and
 // its handle count, and asks for no descriptors --- a peek that asked for them
 // would install copies in this program each time.
 #include "sys.h"
 #include "handle.h"
+#include "rights.h"
+#include "apart.h"
+#include "unit.h"
 #include <openkal/conn.h>
+#include <openkal/types.h>
 
 namespace okl {
 int local_address(kal_dir base, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen);   // net.cpp
@@ -35,6 +45,10 @@ constexpr okl_long msg_peek = 0x2, msg_trunc = 0x20, msg_ctrunc = 0x8, msg_nosig
 
 constexpr kal_uintptr kMaxBytes = 65536;   // the caller's bytes in one message
 constexpr kal_uintptr kMaxHandles = 64;    // the kernel's limit is 253 a message
+constexpr kal_uintptr kMaxCarried = 3 * kMaxHandles;   // a directory kept apart is three descriptors
+
+// Above a handle's kind, in the packet's word for it.
+constexpr kal_u32 kKindMask = 0xffu, kApart = 0x100u, kRightsAt = 16;
 
 struct kiovec { void* base; okl_uptr len; };
 struct kmsghdr {
@@ -89,6 +103,8 @@ int descriptor_of(const kal_handle& c) {
             const int fd = okl::unpack(c.h);
             return fd >= 0 && is_channel(fd) ? fd : -1;
         }
+        // A kept unit's group (openkal 0.27.4, clause 7.26); any other unit is not carried.
+        case KAL_KIND_JOB: return okl::unit::names(c.h) ? okl::unit::directory(c.h) : -1;
         default: return -1;
     }
 }
@@ -102,6 +118,22 @@ kal_uintptr kind_received(kal_uintptr kind) {
 // The handle a received descriptor becomes, of the kind it was sent as.
 kal_uintptr handle_of(kal_uintptr kind, int fd) {
     return kind_received(kind) == KAL_KIND_STREAM_OWNED ? static_cast<kal_uintptr>(fd) : okl::pack(fd);
+}
+
+// The handle that descriptors received with the word `word' become; 0 where there is no
+// room for it, and they are then still the caller's.
+kal_uintptr take(kal_u32 word, const int* fd) {
+    const kal_uintptr kind = word & kKindMask;
+    if (kind == KAL_KIND_JOB) return okl::unit::received(fd[0]);
+    // A handle with less is a second descriptor, as an attenuated one is anywhere.
+    int own = fd[0];
+    if (kind == KAL_KIND_DIR && (word >> kRightsAt) != 0 && okl::rights::attenuate(fd[0], word >> kRightsAt, -1, &own) != kal_ok) return 0;
+    if ((word & kApart) != 0 && !okl::apart::adopt(own, fd[1], fd[2])) {
+        if (own != fd[0]) { okl::rights::forget(own); okl::sys(okl::nr_close, own); }
+        return 0;
+    }
+    if (own != fd[0]) okl::sys(okl::nr_close, fd[0]);
+    return handle_of(kind, own);
 }
 
 }  // namespace
@@ -125,28 +157,36 @@ int okl_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
     if (fd < 0 || (len > 0 && bytes == nullptr) || (count > 0 && handles == nullptr)) return kal_err_invalid;
     if (len > kMaxBytes || count > kMaxHandles) return kal_err_invalid;
     kal_u32 head[1 + kMaxHandles];
-    int carried[kMaxHandles];
+    int carried[kMaxCarried];
+    kal_uintptr n = 0;
     head[0] = static_cast<kal_u32>(count);
     for (kal_uintptr i = 0; i < count; ++i) {
-        carried[i] = descriptor_of(handles[i]);
-        if (carried[i] < 0) return kal_err_invalid;
+        const int own = descriptor_of(handles[i]);
+        if (own < 0) return handles[i].kind == KAL_KIND_JOB && handles[i].h != 0 && !okl::unit::names(handles[i].h) ? kal_err_not_supported : kal_err_invalid;
+        carried[n++] = own;
         head[1 + i] = static_cast<kal_u32>(handles[i].kind);
+        if (handles[i].kind != KAL_KIND_DIR) continue;
+        const okl_u32 rights = okl::rights::of(own);
+        // What is reached is recorded in a file of the sender's, which nothing carries.
+        if ((rights & okl::rights::recorded) != 0) return kal_err_not_supported;
+        head[1 + i] |= rights << kRightsAt;
+        if (okl::apart::of(own, &carried[n], &carried[n + 1])) { n += 2; head[1 + i] |= kApart; }
     }
     kiovec iov[2] = { { head, (1 + count) * sizeof(kal_u32) },
                       { const_cast<void*>(bytes), len } };
-    alignas(okl_uptr) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
+    alignas(okl_uptr) unsigned char control[cmsg_space(kMaxCarried * sizeof(int))];
     kmsghdr m{};
     m.iov = iov;
     m.iovlen = len > 0 ? 2 : 1;
-    if (count > 0) {
+    if (n > 0) {
         auto* h = reinterpret_cast<kcmsghdr*>(control);
-        h->len = cmsg_len(count * sizeof(int));
+        h->len = cmsg_len(n * sizeof(int));
         h->level = static_cast<int>(sol_socket);
         h->type = static_cast<int>(scm_rights);
         okl::copy(reinterpret_cast<char*>(control) + align(sizeof(kcmsghdr)),
-                  reinterpret_cast<const char*>(carried), count * sizeof(int));
+                  reinterpret_cast<const char*>(carried), n * sizeof(int));
         m.control = control;
-        m.controllen = cmsg_space(count * sizeof(int));
+        m.controllen = cmsg_space(n * sizeof(int));
     }
     okl_long r;
     do {
@@ -182,19 +222,22 @@ int okl_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
     *count = n;
     if (body > room || n > slots) return kal_err_no_space;
 
+    kal_uintptr expected = n;
+    for (kal_uintptr i = 0; i < n; ++i) if ((head[1 + i] & kApart) != 0) expected += 2;
+
     // Taken: the packet, and its descriptors installed close-on-exec.
     kiovec iov[2] = { { head, head_len }, { bytes, body } };
-    alignas(okl_uptr) unsigned char control[cmsg_space(kMaxHandles * sizeof(int))];
+    alignas(okl_uptr) unsigned char control[cmsg_space(kMaxCarried * sizeof(int))];
     kmsghdr m{};
     m.iov = iov;
     m.iovlen = body > 0 ? 2 : 1;
     m.control = n > 0 ? control : nullptr;
-    m.controllen = n > 0 ? cmsg_space(n * sizeof(int)) : 0;
+    m.controllen = n > 0 ? cmsg_space(expected * sizeof(int)) : 0;
     do {
         r = okl::sys(okl::nr_recvmsg, fd, reinterpret_cast<okl_long>(&m), msg_cmsg_cloexec);
     } while (okl::interrupted(r));
     if (okl::failed(r)) return okl::translate(r);
-    int received[kMaxHandles];
+    int received[kMaxCarried];
     kal_uintptr got = 0;
     if (n > 0 && m.controllen >= cmsg_len(0)) {
         const auto* h = reinterpret_cast<const kcmsghdr*>(control);
@@ -204,13 +247,18 @@ int okl_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
                       got * sizeof(int));
         }
     }
-    if (got != n || (m.flags & msg_ctrunc) != 0) {
-        for (kal_uintptr i = 0; i < got; ++i) okl::sys(okl::nr_close, received[i]);
-        return kal_err_io;   // the descriptors did not arrive as the packet said
+    const bool whole = got == expected && (m.flags & msg_ctrunc) == 0;   // as the packet said
+    kal_uintptr at = 0, made = 0;
+    for (; whole && made < n; ++made) {
+        const kal_uintptr h = take(head[1 + made], received + at);
+        if (h == 0) break;
+        handles[made] = kal_handle{ kind_received(head[1 + made] & kKindMask), h };
+        at += (head[1 + made] & kApart) != 0 ? 3 : 1;
     }
-    for (kal_uintptr i = 0; i < n; ++i)
-        handles[i] = kal_handle{ kind_received(head[1 + i]), handle_of(head[1 + i], received[i]) };
-    return kal_ok;
+    if (whole && made == n) return kal_ok;
+    for (; at < got; ++at) okl::sys(okl::nr_close, received[at]);
+    for (kal_uintptr i = 0; i < made; ++i) kal_close(handles[i]);
+    return whole ? kal_err_no_memory : kal_err_io;
 }
 
 void okl_channel_close(kal_conn c) {

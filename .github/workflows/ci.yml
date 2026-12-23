@@ -197,6 +197,22 @@ jobs:
           bash tools/scratch-secret-service.sh start "$RUNNER_TEMP/secret-service" \
             | sed -E "s/^export ([A-Z_]+)='?([^']*)'?$/\1=\2/" >> "$GITHUB_ENV"
 
+      # THE USER'S OWN SERVICE MANAGER (0.29.0). A unit that keeps its programs is a
+      # control group asked of it, and a job has none until its user is said to stay.
+      # The job itself runs in a part of the hierarchy that is the system's, as a
+      # login over a network does.
+      - name: The user's own service manager
+        run: |
+          set -euo pipefail
+          # As Ubuntu ships it, whatever the runner's image chose: no ordinary program
+          # uses a namespace it makes, so the first run below is refused every view.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo loginctl enable-linger "$(id -un)"
+          at="/run/user/$(id -u)"
+          for _ in $(seq 100); do [ ! -S "$at/systemd/private" ] || break; sleep 0.1; done
+          test -S "$at/systemd/private"
+          echo "XDG_RUNTIME_DIR=$at" >> "$GITHUB_ENV"
+
       - name: Every interface, every kind of examination
         run: |
           # `optional` IS PART OF THE SET AND WAS NOT, WHICH MADE THE STEP'S
@@ -216,7 +232,50 @@ jobs:
           # `secret` (openkal 0.26.2) is outside `optional`: three of the
           # ecosystem's implementations provide it, and a set demanding it would
           # turn the others' permitted absence into a link failure.
-          bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event
+          #
+          # `unit' and `apart' (openkal 0.27.4) are outside it as well: one row of the
+          # family each provides them. Without the helper the suite observes that what
+          # this system does not allow is refused and not ignored.
+          bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart
+
+      # THE SAME SYSTEM, PREPARED ONCE (0.29.0, src/prepare.cpp). A program for which
+      # this implementation is the whole environment is the helper a start asks where
+      # its user may use no namespace; an administrator installs it, with the rule of
+      # the security module that lets it.
+      - name: The start helper, installed by an administrator
+        run: |
+          set -euo pipefail
+          mcpp toolchain install llvm 22.1.8
+          KEEP="$RUNNER_TEMP/standalone" OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/arch-check.sh x86_64
+          if bash -c 'exec -a openkal-start "$0" probe' "$RUNNER_TEMP/standalone"; then
+            echo "::error::this system restricts no namespace, so the helper is not examined"; exit 1
+          fi
+          sudo bash -c 'exec -a openkal-start "$0" prepare' "$RUNNER_TEMP/standalone"
+          bash -c 'exec -a openkal-start "$0" probe' /usr/local/libexec/openkal-start
+
+      # Linked statically, since a confined program finds its grants alone and this
+      # one's libraries are beside the directories the suite hides. Without the mtest
+      # engine, whose log would not have the observations looked for here.
+      - name: Every view, through the helper
+        if: matrix.toolchain == 'gcc@16.1.0'
+        run: |
+          set -euo pipefail
+          env -u MTEST OPENKAL_CONFORMANCE_SUITE_FLAGS=-static \
+            bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart | tee views.log
+          missing=0
+          while IFS= read -r what; do
+            grep -qxF "  held         [behaviour] $what" views.log || { echo "::error::not observed to hold: $what"; missing=1; }
+          done <<'OBSERVATIONS'
+          a kept unit is formed by a start that names a unit
+          a program that took a unit of its own is still in the kept unit it was started in
+          a kept unit sent in a message is ended by the program that received it
+          a directory is made whose changes are kept apart
+          each grant is found at its name, with its rights, and the rest as before
+          a confined program finds its grants at their names, with their rights, and nothing else
+          a confined program does not reach a program outside its start
+          a program with a network of its own reaches itself by the loopback, and not a listener outside
+          OBSERVATIONS
+          test "$missing" -eq 0
 
       # A network volume for `a_network_volume_records_whether_a_node_may_be_started': an NFSv3
       # export of this runner, mounted, and named to the test (0.28.4).
@@ -257,9 +316,10 @@ jobs:
             name="$(basename "$f" .cpp)"
             grep -q "^$name \.\.\. ok" tests.log || { echo "did not run or did not pass: $name" >&2; missing=1; }
           done
-          # The NFS mount above is what the network volume's cases observe: a skip is a failure here.
-          if grep -q '^  skip a_network_volume' tests.log; then
-            grep '^  skip a_network_volume' tests.log >&2; missing=1
+          # The NFS mount, the service manager and the helper above are what these cases
+          # observe: a skip is a failure here.
+          if grep -E '^  skip (a_network_volume|a_shell|a_confined|a_kept_unit|a_directory_with_less)' tests.log >&2; then
+            missing=1
           fi
           test "$missing" -eq 0
 

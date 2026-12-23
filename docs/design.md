@@ -10,6 +10,65 @@ PID namespace. Retirement checks the live continuation before and after
 membership migration; ambiguity reports `unknown`. No process registry is
 installed.
 
+## A unit that keeps its programs
+
+A process group is left by `setsid`. A kept unit is therefore a control group (`src/unit.cpp`),
+which no ordinary operation leaves. It is made in one of two places:
+
+- beneath a scope that the user's service manager gives. The started image asks for it before it
+  is replaced, over the manager's own socket (`StartTransientUnit`, `Delegate`), so neither an
+  administrator nor a message bus takes part;
+- beneath the program's own group, where that was handed to it, as in a container.
+
+| Operation | What the kernel does |
+|---|---|
+| list | `cgroup.procs` of the group and of those beneath it |
+| pause, resume | `cgroup.freeze`; the answer comes when the kernel says that all have stopped |
+| end | `cgroup.kill` |
+| use | `cpu.stat`, and `memory.current` without the file cache |
+| memory limit | supervised as for every unit, and `memory.max` with `memory.oom.group` where the group has the controller |
+| carry in a message | the descriptor of its directory |
+
+A process group is formed beside it, so the terminal's foreground and its signals are as before.
+Where neither place exists, `KAL_PROCESS_PROP_KEEP_UNIT` is not claimed.
+
+## What a started program is shown
+
+Names, confinement, a network of its own and the start of images are arranged in a user namespace
+(`src/view.cpp`). Three images take part:
+
+| Image | What it does |
+|---|---|
+| the first | makes the namespaces, arranges the names, then ends |
+| the reaper | is number 1 of the new process space; it holds no memory and no descriptor of the caller's |
+| the program | is made by the first image as the caller's child (`CLONE_PARENT`) |
+
+The program is thus awaited, ended and measured as any other child, and no program stands between it
+and its starter. A directory granted is found again by its name and checked by its number, because the
+kernel copies a tree of files into a new space by name only; one that has changed meanwhile refuses
+the start.
+
+**A list of program formats** belongs to a user namespace from Linux 6.7. Its entries last as long as it
+is mounted, at `/proc/sys/fs/binfmt_misc`. The loader named there is this program, where a note of
+its file (`OPENKAL`, type 7) says that it is a loader.
+
+**The helper.** Ubuntu since 23.10 lets no ordinary program use a namespace it makes, unless a rule of
+AppArmor names the program. `/usr/local/libexec/openkal-start` is such a program. It has no privilege
+of the system's, and what it starts is held to a second rule that takes the use of the namespace away
+again. Any program for which this implementation is the whole environment is the helper when it is
+started under that name (`src/prepare.cpp`), so what is installed is the loader the user already has.
+Its order is data in a file held by a descriptor; it is checked before it is used.
+
+## A directory whose changes are kept apart
+
+An overlay is mounted in a user namespace of its own (`src/apart.cpp`). The handle is a detached copy of
+that mount, and two descriptors keep the namespaces the original is in. A handle opened beneath it is
+recognised by the number of its mount.
+
+The overlay is mounted `volatile`. Without that the kernel writes the whole volume to the device when
+one is released, which took seconds beside a build; with it a directory is made in 3 to 10 ms and
+released in less than 1 ms. Such a directory therefore does not claim `KAL_FS_PROP_DURABLE_FLUSH`.
+
 ## Why it does not use a C library
 
 Version 0.4 of this implementation was written upon the C library of the host,
@@ -223,15 +282,17 @@ rather than call.
 
 ## Architectures
 
-`x86_64`, `aarch64` and `i386`. Adding one is `src/sys.h`: a calling convention, a
+`x86_64`, `aarch64`, `riscv64` and `i386`. Adding one is `src/sys.h`: a calling convention, a
 table of system-call numbers, the kernel's `struct stat` (or `statx`), the
 functions for the calls whose arguments the architecture lays out otherwise, and
 the thread-pointer convention in `src/tls.h`.
 
 ## Verification
 
-`mcpp test` runs six suites. Five cover the interfaces; the sixth covers the
-operations version 0.5 added, and each of its assertions is written so that it
-can fail — the three conditions `kal_fs_open` exists to express are observed by
-their effect rather than by a return value, because a truncation that did not
-happen leaves a longer file while every call reports success.
+- `mcpp test` runs this package's own programs, one for each version or defect they came from. A case
+  that needs what a machine does not have (a service manager, a network volume) is skipped and says so;
+  CI provides each of them and counts a skip as a failure.
+- The conformance suite runs three times in CI: with the system as Ubuntu ships it, where every view is
+  refused; through the helper; and in a second compiler's build.
+- `tools/arch-check.sh` builds the standalone form for one architecture and runs it, under qemu where the
+  machine is another.
