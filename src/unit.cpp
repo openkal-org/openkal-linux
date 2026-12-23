@@ -92,6 +92,13 @@ bool ends_with(const char* s, const char* tail) {
     return t <= n && okl::equal(s + (n - t), tail);
 }
 
+// Where the units of a program in `group' are made: beneath it, and above it for a machine's first program
+// (unit.h).
+void above_program(char* group) {
+    const okl_uptr n = okl::length(group), t = okl::length(okl::unit::kProgramGroup);
+    if (n > t && group[n - t - 1] == '/' && okl::equal(group + (n - t), okl::unit::kProgramGroup)) group[n - t - 1] = 0;
+}
+
 // --- how one is made --------------------------------------------------------------------
 
 enum route : int { unknown = 0, by_manager = 1, beneath_ours = 2, none = 3 };
@@ -419,6 +426,7 @@ okl_long enter_new(forming& f) {
     text p(parent, sizeof parent);
     if (chosen() == beneath_ours) {
         if (!group_of("self", group, sizeof group)) return -e_opnotsupp;
+        above_program(group);
         p << hierarchy() << group;
         if (!p.ok) return -e_opnotsupp;
         sweep(parent);

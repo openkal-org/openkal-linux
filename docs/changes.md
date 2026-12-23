@@ -13,6 +13,8 @@ Newest first, as the README kept them before it was shortened; the README states
 - **The helper** (`src/prepare.cpp`), for systems that let no ordinary program use a namespace it makes.
 - **A directory whose changes are kept apart** (`src/apart.cpp`, clause 7.30), and `KAL_FS_PROP_DURABLE_FLUSH`.
 - **When a file's entry last changed** (`kal_node_info::changed_ns`).
+- **A first program's units** (`src/unit.cpp`) are made in the group above the program's own,
+  `openkal.program`, so that they have the controllers handed down.
 - **A send through a queue** (`src/event.cpp`, clause 7.24): tried when it is submitted, then at each report
   until the peer has room.
 - `KAL_PROCESS_PROP_TERMINATE_ASKS` (clause 7.31) is claimed: the request is the signal it was.

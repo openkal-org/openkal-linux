@@ -53,6 +53,10 @@ int  observe(kal_uintptr word, const char* reference, kal_uintptr length, kal_u3
 kal_uintptr received(int directory);
 void close(kal_uintptr word);
 
+// The group a machine's first program runs in (first.cpp). Its units are made in the group above it, which
+// holds no program and so can hand controllers down to them.
+inline constexpr char kProgramGroup[] = "openkal.program";
+
 // The reaper of a program's own process space (view.cpp) is in the unit and is no program of it.
 inline constexpr char kReaper[] = "openkal-reaper";
 
