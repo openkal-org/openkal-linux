@@ -26,7 +26,7 @@ Corrected:
   changes are kept apart) is `kal_err_not_supported`; it was reported as a failure of the device.
 - A message whose handles find no room, received through a queue, no longer waits for the queue's own lock.
 
-The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 582 held, 0 did not
+The suite of openkal 0.27.4 with `full,optional,secret,foreground,event,unit,apart,send`: 585 held, 0 did not
 hold (Linux 6.8).
 
 ## What 0.28.6 adds (openkal 0.27.2)
