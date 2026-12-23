@@ -2,6 +2,14 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.8 corrects
+
+A message that carries a stream is received by a program whose standard input is closed. The stream then has
+the lowest free number, 0, and 0.28.7 took that word for "no room": `kal_conn_recv` answered
+`kal_err_no_memory`, the message and its handles were lost, and a program that ends with its peer's channel
+ended or stood (`src/channel.cpp`). xlings' supervisor of a sandbox session closes its input; whether the
+number was free when the message came was a race.
+
 ## What 0.28.7 adds (openkal 0.27.4)
 
 - **A unit that keeps its programs** (`src/unit.cpp`, clause 7.26): a control group, from the user's

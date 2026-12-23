@@ -122,7 +122,7 @@ kal_uintptr handle_of(kal_uintptr kind, int fd) {
 }
 
 // The handle that descriptors received with the word `word' become; 0 where there is no
-// room for it, and they are then still the caller's.
+// room for it, and they are then still the caller's; a stream finds room always.
 kal_uintptr take(kal_u32 word, const int* fd) {
     const kal_uintptr kind = word & kKindMask;
     if (kind == KAL_KIND_JOB) return okl::unit::received(fd[0]);
@@ -252,8 +252,10 @@ int okl_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* 
     kal_uintptr at = 0, made = 0;
     for (; whole && made < n; ++made) {
         const kal_uintptr h = take(head[1 + made], received + at);
-        if (h == 0) break;
-        handles[made] = kal_handle{ kind_received(head[1 + made] & kKindMask), h };
+        const kal_uintptr kind = kind_received(head[1 + made] & kKindMask);
+        // A stream's word is its descriptor, which is 0 where this program closed its input.
+        if (h == 0 && kind != KAL_KIND_STREAM_OWNED) break;
+        handles[made] = kal_handle{ kind, h };
         at += (head[1 + made] & kApart) != 0 ? 3 : 1;
     }
     if (whole && made == n) return kal_ok;
