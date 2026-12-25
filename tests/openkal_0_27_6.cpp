@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -158,8 +159,8 @@ UTest who_may_use_a_file_goes_to_the_one_that_replaces_it{"who_may_use_a_file_go
         put(s.at / "new", "new");
         ::chmod((s.at / "old").c_str(), mode);
         ::chmod((s.at / "new").c_str(), 0666);
-        expect(eq(renamed(in.d, "new", "old"), kal_ok)) << std::oct << mode;
-        expect(eq(mode_of(s.at / "old"), mode)) << std::oct << mode;
+        expect(eq(renamed(in.d, "new", "old"), kal_ok)) << std::format("{:o}", mode);
+        expect(eq(mode_of(s.at / "old"), mode)) << std::format("{:o}", mode);
         fs::remove(s.at / "old");
     }
     // The bits that make a program another person's are of the old content.
