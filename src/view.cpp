@@ -218,7 +218,27 @@ void make_devices(making& m) {
         t << "/dev" << node[i];
         copy[i] = static_cast<int>(copy_of(n, 0));
     }
+    // THE TERMINAL ITS STREAMS ARE AT, BY A NAME OF ITS OWN: a program that asks what its terminal is called
+    // (`ttyname') looks for the node among those of `/dev', and `/dev/pts' holds the terminals made here. A copy
+    // is made of what this namespace has at the terminal's name, where that is the terminal.
+    okl_long terminal = -1;
+    for (int i = 0; i < 3 && failed(terminal); ++i) {
+        char mode[256], n[32], name[256];
+        if (failed(sys(okl::nr_ioctl, i, 0x5401 /* TCGETS */, as(mode)))) continue;
+        text t(n, sizeof n);
+        t << "/proc/self/fd/" << i;
+        const okl_long length = sys(okl::nr_readlinkat, okl::at_fdcwd, as(n), as(name), static_cast<okl_long>(sizeof name - 1));
+        if (failed(length)) continue;
+        name[length] = 0;
+        if (name[0] == '/' && same_node(i, name)) terminal = copy_of(name, 0);
+    }
     m.must(mount("openkal", path(""), "tmpfs", kNoSetuser | kNoPrograms, "mode=755"));
+    if (!failed(terminal)) {
+        const okl_long fd = okl::openat(okl::at_fdcwd, as(path("/console")), okl::o_creat | okl::o_wronly | okl::o_cloexec, 0666);
+        m.must(fd);
+        sys(okl::nr_close, fd);
+        m.must(attach(terminal, p));
+    }
     for (int i = 0; i < 6; ++i) {
         if (copy[i] < 0) continue;      // a device this system does not have
         const okl_long fd = okl::openat(okl::at_fdcwd, as(path(node[i])), okl::o_creat | okl::o_wronly | okl::o_cloexec, 0666);

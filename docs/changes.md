@@ -8,6 +8,9 @@ A machine's first program gives the render nodes of its graphics cards, `/dev/dr
 machine's program runs as (`src/first.cpp`), as it does the console and the control port: in a machine there is
 no device manager that would.
 
+A confined program that shares its starter's terminal finds it at `/dev/console` (`src/view.cpp`): `ttyname`
+and what asks by it (`tty`, `tmux`, `gpg`) had no name for it before.
+
 What an administrator prepared (`src/prepare.cpp`) can be taken back: the helper of a start and the rule that
 names it are removed, the rule from the kernel as well.
 
