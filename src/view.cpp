@@ -648,6 +648,7 @@ okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long in
         for (;;) { }
     }
     if (argv[1] != nullptr && equal(argv[1], "prepare")) prepare();
+    if (argv[1] != nullptr && equal(argv[1], "unprepare")) unprepare();
     okl_long file = 0;
     for (const char* s = argv[1] ? argv[1] : ""; *s >= '0' && *s <= '9'; ++s) file = file * 10 + (*s - '0');
     kstat st{};

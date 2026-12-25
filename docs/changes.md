@@ -8,6 +8,9 @@ A machine's first program gives the render nodes of its graphics cards, `/dev/dr
 machine's program runs as (`src/first.cpp`), as it does the console and the control port: in a machine there is
 no device manager that would.
 
+What an administrator prepared (`src/prepare.cpp`) can be taken back: the helper of a start and the rule that
+names it are removed, the rule from the kernel as well.
+
 ## What 0.28.8 corrects
 
 A message that carries a stream is received by a program whose standard input is closed. The stream then has
