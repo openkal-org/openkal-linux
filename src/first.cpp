@@ -7,13 +7,14 @@
 // in it. A line is a word, a space and what belongs to the word; the last field of a line runs to its end:
 //
 //   place <tag> <ro|rw> <path>    the shared tree of that tag, at <path>
+//   disk <name> <path>            the disk that has that name (at most 20 bytes), which holds an ext4, at <path>
 //   memory <bytes> <path>         an empty directory held in memory, the program's, at <path>
 //   as <uid> <gid>                who the program runs as; 0 0 when not said
 //   in <path>                     the directory it starts in; / when not said
 //   with <NAME=value>             a variable of its environment; it has no others
 //   run <word>                    a word of its command line, in order; the first is the program's path
 //
-// Places and directories are mounted in the order of their lines, each with the directories above it made, so
+// Places, disks and directories are mounted in the order of their lines, each with the directories above it made, so
 // that one may lie beneath another. A program that is an ok image is run by this program, which is its loader.
 //
 // ITS ROOT is a mount in memory, made before anything else, with nothing in it but this program at
@@ -32,6 +33,13 @@
 // ITS CONTROL GROUP is its own and its user's, with the memory, pids and cpu controllers handed down where the
 // kernel has them, so that units are kept (unit.cpp): /sys/fs/cgroup/first holds the program's group and its
 // units, and no program itself.
+//
+// THE NAMES OF OTHER COMPUTERS. A kernel that was given its network by `ip=' knows who answers for names, and tells it at
+// /proc/net/pnp in the form of a resolv.conf. That is found at /etc/resolv.conf then, whatever a root that is somebody's has
+// there: it names who answers in the place the root is from.
+//
+// ITS DEVICES. The machine is its program's alone, so the nodes of its screens and graphics cards (/dev/dri), of what is
+// typed, pointed and touched (/dev/input) and of its sound (/dev/snd) are its user's.
 //
 // WHEN IT ENDS its status is one line on the console, `first: exit <n>' or `first: signal <n>', and the machine
 // is written out and powered off. What cannot be done is said on the console, with the line of the file it is
@@ -189,8 +197,10 @@ void make_group(okl_u32 uid, okl_u32 gid, const char* own) {
 
 // --- the file --------------------------------------------------------------------------------
 
-// A mount a line asks for: a shared tree where it names a tag, else a directory held in memory.
+// A mount a line asks for: a shared tree by its tag, a disk by its name, or a directory held in memory.
 struct mounted {
+    enum of { tree, disk, memory };
+    of          kind;
     okl_u64     line, bytes;
     const char* tag;
     const char* path;
@@ -245,7 +255,13 @@ const char* take(plan& p, char* at, okl_u64 n) {
         const char* mode = tag ? field(rest) : nullptr;
         if (mode == nullptr || (!okl::equal(mode, "ro") && !okl::equal(mode, "rw")) || *rest != '/')
             return "is not `place <tag> <ro|rw> <absolute path>'";
-        p.mounts[p.count++] = { n, 0, tag, rest, mode[1] == 'o' };
+        p.mounts[p.count++] = { mounted::tree, n, 0, tag, rest, mode[1] == 'o' };
+        return nullptr;
+    }
+    if (char* rest = after(at, "disk")) {
+        const char* name = field(rest);
+        if (name == nullptr || *rest != '/' || rest[1] == 0) return "is not `disk <name> <absolute path>' beneath the root";
+        p.mounts[p.count++] = { mounted::disk, n, 0, name, rest, false };
         return nullptr;
     }
     if (char* rest = after(at, "memory")) {
@@ -253,7 +269,7 @@ const char* take(plan& p, char* at, okl_u64 n) {
         okl_u64 size = 0;
         if (bytes == nullptr || !digits(bytes, ~okl_u64{0}, size) || size == 0 || *rest != '/' || rest[1] == 0)
             return "is not `memory <bytes> <absolute path>' beneath the root";
-        p.mounts[p.count++] = { n, size, nullptr, rest, false };
+        p.mounts[p.count++] = { mounted::memory, n, size, nullptr, rest, false };
         return nullptr;
     }
     if (char* rest = after(at, "as")) {
@@ -285,7 +301,7 @@ const char* take(plan& p, char* at, okl_u64 n) {
         p.words[p.word_count++] = rest;
         return nullptr;
     }
-    return "is none of place, memory, as, in, with and run";
+    return "is none of place, disk, memory, as, in, with and run";
 }
 
 plan read_plan() {
@@ -358,28 +374,6 @@ void take_root(plan& p) {
     p.loader = kLoaderMoved;
 }
 
-void mount_all(const plan& p) {
-    for (int i = 0; i < p.count; ++i) {
-        const mounted& m = p.mounts[i];
-        if (is_root(m)) continue;
-        okl_long r;
-        if (m.tag != nullptr) {
-            r = mount_at(m.tag, m.path, "virtiofs", kNoSetuser | kNoDevices | (m.read_only ? kReadOnly : 0), nullptr);
-        } else {
-            char options[96];
-            text o(options, sizeof options);
-            o << "size=" << m.bytes << ",mode=755,uid=" << static_cast<okl_u64>(p.uid) << ",gid=" << static_cast<okl_u64>(p.gid);
-            r = mount_at("memory", m.path, "tmpfs", kNoSetuser | kNoDevices, options);
-        }
-        if (!failed(r)) continue;
-        if (m.tag != nullptr) line("line ", m.line, ": cannot mount the tag `", m.tag, "' at ", m.path, " (error ", number(r), ")");
-        else line("line ", m.line, ": cannot hold a directory in memory at ", m.path, " (error ", number(r), ")");
-        power_off();
-    }
-}
-
-// --- its streams -----------------------------------------------------------------------------
-
 // `found' with the name of every entry of a directory of the kernel's.
 template <class Found> void each_entry(const char* directory, Found found) {
     const okl_long fd = okl::openat(okl::at_fdcwd, as(directory), okl::o_rdonly | okl::o_directory | okl::o_cloexec);
@@ -405,6 +399,86 @@ bool attribute(const char* directory, const char* entry, const char* file, char*
     if (out[n - 1] == '\n') out[n - 1] = 0;
     return true;
 }
+
+// The disk of that name, by what the kernel tells of each: a volume that repairs itself after an end in the middle, and
+// that says what it no longer needs, so that the disk's file gives it back.
+okl_long mount_disk(const mounted& m, const plan& p) {
+    char node[64];
+    text t(node, sizeof node);
+    t << "/dev/";
+    const okl_uptr stem = t.n;
+    each_entry("/sys/block", [&](const char* device) {
+        char name[32];
+        if (t.n == stem && attribute("/sys/block", device, "serial", name, sizeof name) && okl::equal(name, m.tag)) t << device;
+    });
+    if (t.n == stem) return -okl::e_nodev;
+    const okl_long r = mount_at(node, m.path, "ext4", kNoSetuser | kNoDevices, "discard");
+    if (failed(r)) return r;
+    return sys(okl::nr_fchownat, okl::at_fdcwd, as(m.path), static_cast<okl_long>(p.uid), static_cast<okl_long>(p.gid), 0);
+}
+
+okl_long mount_memory(const mounted& m, const plan& p) {
+    char options[96];
+    text o(options, sizeof options);
+    o << "size=" << m.bytes << ",mode=755,uid=" << static_cast<okl_u64>(p.uid) << ",gid=" << static_cast<okl_u64>(p.gid);
+    return mount_at("memory", m.path, "tmpfs", kNoSetuser | kNoDevices, options);
+}
+
+void mount_all(const plan& p) {
+    for (int i = 0; i < p.count; ++i) {
+        const mounted& m = p.mounts[i];
+        if (is_root(m)) continue;
+        const okl_long r = m.kind == mounted::disk   ? mount_disk(m, p)
+                         : m.kind == mounted::memory ? mount_memory(m, p)
+                         : mount_at(m.tag, m.path, "virtiofs", kNoSetuser | kNoDevices | (m.read_only ? kReadOnly : 0), nullptr);
+        if (!failed(r)) continue;
+        if (m.kind == mounted::memory) line("line ", m.line, ": cannot hold a directory in memory at ", m.path, " (error ", number(r), ")");
+        else line("line ", m.line, ": cannot mount the ", m.kind == mounted::disk ? "disk" : "tag", " `", m.tag, "' at ", m.path, " (error ", number(r), ")");
+        power_off();
+    }
+}
+
+// Who answers for names, where the kernel was told: what it says of it, at the name programs look at. That may be a link
+// to a file some service of the root's own computer would have made; it is made, empty, for the kernel's to lie over.
+void name_the_resolver() {
+    static constexpr char kTold[] = "/run/resolv.conf", kLooked[] = "/etc/resolv.conf";
+    char told[256];
+    const okl_long n = okl::read_text(okl::at_fdcwd, "/proc/net/pnp", told, sizeof told);
+    bool any = false;
+    for (okl_long i = 0; i + 10 < n; ++i) any = any || ((i == 0 || told[i - 1] == '\n') && after(told + i, "nameserver") != nullptr);
+    if (!any) return;
+    // A file of its own: the kernel's is a program's entry, which one in another process space would not find.
+    okl_long r = okl::openat(okl::at_fdcwd, as(kTold), okl::o_creat | okl::o_wronly | okl::o_trunc | okl::o_cloexec, 0644);
+    if (!failed(r)) {
+        okl::write_all(static_cast<int>(r), told, static_cast<okl_uptr>(n));
+        sys(okl::nr_close, r);
+        r = okl::view::mount(kTold, kLooked, nullptr, kBound, nullptr);
+    }
+    if (r == -okl::e_noent) {
+        char to[320];
+        text t(to, sizeof to - 1);
+        const okl_long led = sys(okl::nr_readlinkat, okl::at_fdcwd, as(kLooked), as(told), sizeof told - 1);
+        if (failed(led)) t << kLooked;
+        else {
+            told[led] = 0;
+            t << (told[0] == '/' ? "" : "/etc/") << told;
+        }
+        okl_uptr last = 0;
+        for (okl_uptr i = 0; i < t.n; ++i) if (to[i] == '/') last = i;
+        to[last] = 0;
+        r = last == 0 ? 0 : okl::view::make_directories(to);
+        to[last] = '/';
+        if (!failed(r)) r = okl::openat(okl::at_fdcwd, as(to), okl::o_creat | okl::o_wronly | okl::o_cloexec, 0644);
+        if (!failed(r)) {
+            sys(okl::nr_close, r);
+            r = okl::view::mount(kTold, kLooked, nullptr, kBound, nullptr);
+        }
+    }
+    // Names are not found then, and everything else is.
+    if (failed(r)) line("cannot say at ", kLooked, " who answers for names (error ", number(r), ")");
+}
+
+// --- its streams -----------------------------------------------------------------------------
 
 // A descriptor above the three standard ones.
 okl_long above(okl_long fd) {
@@ -475,18 +549,17 @@ okl_long open_port(okl_u32 uid, okl_u32 gid) {
     return -okl::e_noent;
 }
 
-// What programs draw and compute by without a screen is a node of the machine's graphics card, which is its maker's: here
-// the program's user is whom the machine is for.
-void give_cards(okl_u32 uid, okl_u32 gid) {
-    each_entry("/dev/dri", [&](const char* node) {
-        static constexpr char kNode[] = "renderD";
-        for (okl_uptr i = 0; kNode[i] != 0; ++i)
-            if (node[i] != kNode[i]) return;
-        char path[80];
-        text p(path, sizeof path);
-        p << "/dev/dri/" << node;
-        sys(okl::nr_fchownat, okl::at_fdcwd, as(path), static_cast<okl_long>(uid), static_cast<okl_long>(gid), 0);
-    });
+// The nodes of what the machine shows, takes and plays, which are their maker's: here the program's user is whom the machine
+// is for.
+void give_devices(okl_u32 uid, okl_u32 gid) {
+    static constexpr const char* kPlace[] = { "/dev/dri", "/dev/input", "/dev/snd" };
+    for (const char* place : kPlace)
+        each_entry(place, [&](const char* node) {
+            char path[80];
+            text p(path, sizeof path);
+            p << place << "/" << node;
+            sys(okl::nr_fchownat, okl::at_fdcwd, as(path), static_cast<okl_long>(uid), static_cast<okl_long>(gid), 0);
+        });
 }
 
 // --- the program -----------------------------------------------------------------------------
@@ -598,6 +671,7 @@ bool asked(const char* name) {
     sys(okl::nr_fchownat, okl::at_fdcwd, as("/run"), static_cast<okl_long>(p.uid), static_cast<okl_long>(p.gid), 0);
     take_root(p);
     mount_all(p);
+    name_the_resolver();
     char own[64], procs[96];
     text o(own, sizeof own);
     o << kGroup << "/" << unit::kProgramGroup;
@@ -606,7 +680,7 @@ bool asked(const char* name) {
     make_group(p.uid, p.gid, own);
     const okl_long console = open_console(p.uid, p.gid);
     const okl_long port = open_port(p.uid, p.gid);
-    give_cards(p.uid, p.gid);
+    give_devices(p.uid, p.gid);
     const okl_long plain = failed(console) ? 2 : console;
     const okl_long stream[3] = { failed(port) ? plain : port, failed(port) ? plain : port, plain };
     const okl_long program = start(p, stream, console, procs);
