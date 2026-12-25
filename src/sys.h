@@ -138,6 +138,8 @@ enum : okl_long {
     // openkal 0.27.1: openkal.event (a queue, its wake, a program's descriptor)
     nr_epoll_create1 = 291, nr_epoll_ctl = 233, nr_epoll_pwait = 281, nr_eventfd2 = 290,
     nr_rt_sigprocmask = 14,
+    // openkal 0.27.5: a write in another's process (lent.cpp)
+    nr_rt_sigpending = 127, nr_rt_sigtimedwait = 128,
     // openkal 0.20: transfers at an offset, a range's backing returned, and
     // whether a file may be written by this program (a control group's).
     nr_pread64 = 17, nr_pwrite64 = 18, nr_madvise = 28, nr_faccessat = 269,
@@ -323,6 +325,8 @@ enum : okl_long {
     // openkal 0.27.1: openkal.event, as on the other architecture
     nr_epoll_create1 = 20, nr_epoll_ctl = 21, nr_epoll_pwait = 22, nr_eventfd2 = 19,
     nr_rt_sigprocmask = 135,
+    // openkal 0.27.5, as on the other architecture
+    nr_rt_sigpending = 136, nr_rt_sigtimedwait = 137,
     // openkal 0.20, as on the other architecture.
     nr_pread64 = 67, nr_pwrite64 = 68, nr_madvise = 233, nr_faccessat = 48,
     // openkal 0.23, as on the other architecture.
@@ -439,6 +443,8 @@ enum : okl_long {
     // openkal 0.27.1: openkal.event
     nr_epoll_create1 = 329, nr_epoll_ctl = 255, nr_epoll_pwait = 319, nr_eventfd2 = 328,
     nr_rt_sigprocmask = 175,
+    // openkal 0.27.5: a write in another's process (lent.cpp)
+    nr_rt_sigpending = 176, nr_rt_sigtimedwait = 421,
     nr_pread64 = -1, nr_pwrite64 = -1, nr_madvise = 219, nr_faccessat = 307,
     nr_mseal = 462, nr_statx = 383, nr_getrusage = 77, nr_sigaltstack = 186,
     nr_setitimer = 104, nr_rt_sigreturn = 173, nr_process_vm_readv = 347,

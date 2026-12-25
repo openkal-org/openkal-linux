@@ -1,5 +1,6 @@
 #include "sys.h"
 #include "handle.h"
+#include "lent.h"
 #include "rights.h"
 #include "apart.h"
 #include "unit.h"
@@ -8,7 +9,7 @@
 #include <openkal/memory.h>
 #include <openkal/task.h>
 
-namespace okl { extern char** g_envp; extern bool g_pipe_started_ignored; okl_ulong auxval(okl_ulong key); }
+namespace okl { extern bool g_pipe_started_ignored; okl_ulong auxval(okl_ulong key); }
 // Defined with what a unit uses, below (0.21).
 namespace okl {
 int child_outcome(okl_long pid, bool block, int* status, int* terminated, bool& ended);
@@ -511,7 +512,7 @@ bool under_translator() {
             return m >= 5 && same_prefix(comm, "proot", 5);
         }
     }
-    for (char** e = okl::g_envp; e && *e; ++e)
+    for (char** e = okl::environment(); e && *e; ++e)
         if (same_prefix(*e, "PROOT_", 6)) return true;
     return false;
 }
@@ -1254,8 +1255,8 @@ int kal_process_spawn(const kal_spawn* how,
                       kal_process* out) {
     if (how == nullptr || out == nullptr) return kal_err_invalid;
 
-    const int b = okl::unpack(how->base.h);
-    const int w = okl::unpack(how->work.h);
+    const okl::directory b(how->base.h);
+    const okl::directory w(how->work.h);
     if (b < 0 || w < 0) return kal_err_invalid;
     if (!okl::acceptable(path, path_len)) return kal_err_invalid;
     if (how->grant_count > 0 && how->grants == nullptr) return kal_err_invalid;
@@ -1331,9 +1332,10 @@ int kal_process_spawn(const kal_spawn* how,
     constexpr kal_uintptr max_grants = okl::view::kMaxGrants;
     if (how->grant_count > max_grants) return kal_err_invalid;
     okl_long granted[max_grants];
+    okl::directory grant[max_grants];
     for (kal_uintptr i = 0; i < how->grant_count; ++i) {
         const kal_preopen& g = how->grants[i];
-        const int fd = okl::unpack(g.dir.h);
+        const int fd = grant[i].open(g.dir.h);
         if (fd < 0) return kal_err_invalid;
         if (g.len > okl::max_name || (g.len > 0 && g.name == nullptr)) return kal_err_invalid;
         for (kal_uintptr c = 0; c < g.len; ++c)
@@ -1443,7 +1445,7 @@ int kal_process_spawn(const kal_spawn* how,
              reinterpret_cast<okl_long>(&caller_mask), sizeof every);
     const okl_u32 last = (no_terminal ? okl::view::session : 0u) | (unit && join == 0 && into < 0 ? okl::view::group : 0u)
                        | (bind ? okl::view::bound : 0u) | (no_network ? okl::view::offline : 0u)
-                       | (okl::g_pipe_started_ignored ? 0u : okl::view::pipes);
+                       | (okl::g_pipe_started_ignored || okl::lent() ? 0u : okl::view::pipes);
     const start_plan plan{ how, &p, granted, b, w, in, ou, er, &args, &envs, &report, resolved,
                            named, use_name, join, mine, &caller_mask,
                            &carry, confine, grant_rights, foreground,
@@ -1781,7 +1783,11 @@ bool arm_one(int signo) {
 // keeps the default action, which is what every program that has never heard of
 // this operation expects --- and it is the only arrangement under which adding
 // this operation changes nothing for anyone who does not use it.
+//
+// AND NEVER IN ANOTHER'S PROCESS (0.28.9): how a request to end is treated is that
+// program's, and taking it over would leave the program running after it was asked to end.
 const kal_u32* kal_process_stop_requested(void) {
+    if (okl::lent()) return nullptr;
     // THREE STATES AND NOT TWO: not yet tried, armed, refused. A second
     // caller is told what the first found rather than arming again.
     int state = __atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE);
@@ -2149,8 +2155,10 @@ kal_uintptr okl_process_props(void) {
          // never armed: asking what an implementation can do must not install a
          // disposition, so the position is claimed until an installation has
          // actually been refused.
-         | (__atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == -1
-                ? 0u : KAL_PROCESS_PROP_STOP_REQUESTED);
+         | (okl::lent() || __atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == -1
+                ? 0u : KAL_PROCESS_PROP_STOP_REQUESTED)
+         // 0.27.5: whether this process is another's, whose arrangement is kept.
+         | (okl::lent() ? KAL_PROCESS_PROP_LENT : 0u);
 }
 
 

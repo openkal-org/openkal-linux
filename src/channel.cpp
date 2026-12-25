@@ -26,6 +26,7 @@
 // would install copies in this program each time.
 #include "sys.h"
 #include "handle.h"
+#include "lent.h"
 #include "rights.h"
 #include "apart.h"
 #include "unit.h"
@@ -34,7 +35,7 @@
 #include <openkal/types.h>
 
 namespace okl {
-int local_address(kal_dir base, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen);   // net.cpp
+int local_address(int dir, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen);   // net.cpp
 }
 
 namespace {
@@ -84,8 +85,8 @@ bool is_directory(int fd) {
 }
 
 // The descriptor a carried handle names, or -1 when it does not name one of its
-// kind.
-int descriptor_of(const kal_handle& c) {
+// kind. A directory's is `dir', which the caller keeps until the message is sent.
+int descriptor_of(const kal_handle& c, okl::directory& dir) {
     switch (c.kind) {
         case KAL_KIND_STREAM:
         case KAL_KIND_STREAM_OWNED: {
@@ -93,7 +94,7 @@ int descriptor_of(const kal_handle& c) {
             return fd >= 0 && fd < okl::kMaxDescriptor ? static_cast<int>(fd) : -1;
         }
         case KAL_KIND_DIR: {
-            const int fd = okl::unpack(c.h);
+            const int fd = dir.open(c.h);
             return fd >= 0 && is_directory(fd) ? fd : -1;
         }
         case KAL_KIND_FILE: {
@@ -159,10 +160,11 @@ int okl_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
     if (len > kMaxBytes || count > kMaxHandles) return kal_err_invalid;
     kal_u32 head[1 + kMaxHandles];
     int carried[kMaxCarried];
+    okl::directory dirs[kMaxHandles];
     kal_uintptr n = 0;
     head[0] = static_cast<kal_u32>(count);
     for (kal_uintptr i = 0; i < count; ++i) {
-        const int own = descriptor_of(handles[i]);
+        const int own = descriptor_of(handles[i], dirs[i]);
         if (own < 0) return handles[i].kind == KAL_KIND_JOB && handles[i].h != 0 && !okl::unit::names(handles[i].h) ? kal_err_not_supported : kal_err_invalid;
         carried[n++] = own;
         head[1 + i] = static_cast<kal_u32>(handles[i].kind);
@@ -296,7 +298,8 @@ int okl_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_l
     if (out == nullptr) return kal_err_invalid;
     unsigned char addr[110] = {};
     okl_long alen = 0;
-    if (const int rc = okl::local_address(base, name, len, addr, alen); rc != kal_ok) return rc;
+    const okl::directory dir(base.h);
+    if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
     const okl_long fd = okl::sys(okl::nr_socket, af_unix, sock_seqpacket | sock_cloexec, 0);
     if (okl::failed(fd)) return okl::translate(fd);
     if (const okl_long r = okl::sys(okl::nr_bind, fd, reinterpret_cast<okl_long>(addr), alen); okl::failed(r)) {
@@ -327,7 +330,8 @@ int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_
     if (out == nullptr) return kal_err_invalid;
     unsigned char addr[110] = {};
     okl_long alen = 0;
-    if (const int rc = okl::local_address(base, name, len, addr, alen); rc != kal_ok) return rc;
+    const okl::directory dir(base.h);
+    if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
     const okl_long fd = okl::sys(okl::nr_socket, af_unix, sock_seqpacket | sock_cloexec, 0);
     if (okl::failed(fd)) return okl::translate(fd);
     for (;;) {
@@ -359,10 +363,11 @@ int okl_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
         return kal_err_invalid;
     if (count > kMaxHandles || (count > 0 && len == 0)) return kal_err_invalid;
     int carried[kMaxHandles];
+    okl::directory dirs[kMaxHandles];
     for (kal_uintptr i = 0; i < count; ++i) {
         if (handles[i].kind == KAL_KIND_CONN) return kal_err_invalid;
         if (handles[i].kind == KAL_KIND_JOB) return kal_err_not_supported;
-        carried[i] = descriptor_of(handles[i]);
+        carried[i] = descriptor_of(handles[i], dirs[i]);
         if (carried[i] < 0) return kal_err_invalid;
         // The convention has no place for what a directory may not do.
         if (handles[i].kind == KAL_KIND_DIR && okl::rights::of(carried[i]) != 0) return kal_err_not_supported;

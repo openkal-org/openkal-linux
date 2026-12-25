@@ -2,6 +2,20 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.9 adds (openkal 0.27.5)
+
+A program of this system that uses a library written above openkal states so by defining
+`openkal_process_lent` (openkal 0.27.5, clause 10.2), and the process stays as it arranged it (`src/lent.h`,
+`KAL_PROCESS_PROP_LENT`). A program that states nothing is as before.
+
+- **Signals.** `SIGPIPE` and the faults keep the treatment they have. A write that nobody reads withholds the signal
+  from its own context, and takes back the one it raised (`src/lent.cpp`): three calls more for each write.
+- **Directories.** The first is the one the program works in and the second its root, whenever a name beneath them is
+  used. Neither is held: a volume can be unmounted, and a `chroot` holds for the library too. What a starter granted
+  is not taken over.
+- **Named values** are those the program has when one is asked for.
+- **Not claimed:** requests to end, samples and touches, the report of a fault.
+
 ## What 0.28.8 corrects
 
 A message that carries a stream is received by a program whose standard input is closed. The stream then has

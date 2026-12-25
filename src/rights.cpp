@@ -1,5 +1,6 @@
 #include "rights.h"
 #include "handle.h"
+#include "lent.h"
 #include <openkal/memory.h>
 
 namespace okl { int resource_preference(); }
@@ -198,8 +199,7 @@ void flush(root& r) {
     if (r.record < 0 || r.batched == 0) return;
     okl_uptr at = 0;
     while (at < r.batched) {
-        const okl_long w = okl::sys(okl::nr_write, r.record, reinterpret_cast<okl_long>(r.batch + at),
-                                    static_cast<okl_long>(r.batched - at));
+        const okl_long w = okl::put(r.record, r.batch + at, r.batched - at);
         if (w == -okl::e_intr) continue;
         if (okl::failed(w) || w == 0) break;
         at += static_cast<okl_uptr>(w);

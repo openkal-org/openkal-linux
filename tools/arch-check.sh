@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds this implementation standalone for an architecture the building machine does not run
-# natively, and runs tests/arch/runs.cpp: i386 on the machine that built it (an x86_64 kernel runs a
+# natively, and runs the programs of tests/arch: i386 on the machine that built it (an x86_64 kernel runs a
 # static i386 program; clause 5.5 of the specification, a thirty-two bit word with sixty-four bit
 # positions and times), riscv64 under qemu's user-mode translator. The full conformance suite runs
 # for these rows where the C library and the C++ runtime of this family are built for them
@@ -36,9 +36,14 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 flags=("${target[@]}" -std=c++23 -O1 -ffreestanding -fno-exceptions -fno-rtti -nostdlibinc -fPIC
        -fno-omit-frame-pointer -DOKL_STANDALONE -D__OPENKAL__ -I"$spec" -Werror)
-for f in "$here"/src/*.cpp "$here"/tests/arch/runs.cpp; do
+mkdir "$out/program"
+for f in "$here"/src/*.cpp "$here"/tests/arch/library.cpp; do
     "$llvm/clang++" "${flags[@]}" -c "$f" -o "$out/$(basename "$f" .cpp).o"
 done
-"$llvm/ld.lld" -m "$emulation" -static -e _start -o "$out/runs" "$out"/*.o
-( cd "$out" && "${run[@]}" ./runs )
+# Two programs: one whose process is its own, and one whose process is another's.
+for p in runs lent; do
+    "$llvm/clang++" "${flags[@]}" -c "$here/tests/arch/$p.cpp" -o "$out/program/$p.o"
+    "$llvm/ld.lld" -m "$emulation" -static -e _start -o "$out/$p" "$out/program/$p.o" "$out"/*.o
+    ( cd "$out" && "${run[@]}" "./$p" )
+done
 [ -z "${KEEP:-}" ] || cp "$out/runs" "$KEEP"

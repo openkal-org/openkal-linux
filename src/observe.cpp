@@ -9,6 +9,7 @@
 // mapped --- a frame pointer of a broken chain --- is read through
 // `process_vm_readv', which answers EFAULT where a load would fault again.
 #include "sys.h"
+#include "lent.h"
 #include "rights.h"
 #include <openkal/debug.h>
 #include <openkal/exec.h>
@@ -355,7 +356,11 @@ alignas(16) unsigned char g_alt_stack[256 * 1024];
 // so the fault repeats and the program ends as the kernel ends it, its core
 // kept. It is not reset on entry (SA_RESETHAND): a fault that is a touch being
 // recorded (below) is the handler's to resolve, and the program continues.
+//
+// Another's process keeps the treatment of faults it has (0.28.9), and none is claimed
+// (`okl_debug_props').
 [[gnu::constructor(103)]] void install_fault_report() {
+    if (okl::lent()) return;
     struct { void* sp; int flags; okl_uptr size; } ss{ g_alt_stack, 0, sizeof g_alt_stack };
     okl::sys(okl::nr_sigaltstack, reinterpret_cast<okl_long>(&ss), 0);
     static const int faults[4] = { 11, 7, 4, 8 };
@@ -531,7 +536,7 @@ extern "C" void okl_sample_handler(int, void*, void* uc) { sample(uc); }
 
 extern "C" {
 
-kal_uintptr okl_debug_props(void) { return KAL_DEBUG_PROP_FAULT_REPORT; }
+kal_uintptr okl_debug_props(void) { return okl::lent() ? 0u : KAL_DEBUG_PROP_FAULT_REPORT; }
 
 // AN ADDRESS NAMED (0.23 for a program of this environment): the mapping that
 // holds it, and the symbol table of its file --- the program's, a library's,
@@ -556,12 +561,15 @@ int  kal_prof_active(void) { return 0; }
 int  kal_prof_counter(const char*, kal_uintptr, const volatile kal_u64*) { return kal_ok; }
 void kal_prof_mark(const char*, kal_uintptr, int) {}
 
-kal_uintptr okl_prof_props(void) { return KAL_PROF_PROP_SAMPLES | KAL_PROF_PROP_TOUCHES; }
+// Both observe by a treatment of the process: a timer's signal, and a fault that is the
+// handler's to resolve. Neither is done in another's (0.28.9).
+kal_uintptr okl_prof_props(void) { return okl::lent() ? 0u : KAL_PROF_PROP_SAMPLES | KAL_PROF_PROP_TOUCHES; }
 
 // SAMPLES: the processor-time timer of the whole program (ITIMER_PROF), whose
 // signal the kernel delivers to the context that is using the time, and the
 // chain of that context's frames.
 int kal_prof_sample_begin(kal_u32 per_second) {
+    if (okl::lent()) return kal_err_not_supported;
     if (per_second == 0 || per_second > 10000) return kal_err_invalid;
     if (__atomic_load_n(&g_ring.on, __ATOMIC_ACQUIRE)) return kal_err_again;
     if (!g_ring.slots) {
@@ -616,6 +624,7 @@ int kal_prof_sample_end(void) {
 
 // TOUCHES (0.23).
 int kal_prof_touch_begin(const void* at, kal_uintptr size) {
+    if (okl::lent()) return kal_err_not_supported;
     const okl_uptr g = kal_exec_granularity();
     const okl_uptr from = reinterpret_cast<okl_uptr>(at);
     if (size == 0 || (from & (g - 1)) != 0 || (size & (g - 1)) != 0) return kal_err_invalid;

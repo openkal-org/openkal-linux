@@ -30,10 +30,10 @@
 #include "view.h"
 #include "apart.h"
 #include "handle.h"
+#include "lent.h"
 #include "rights.h"
 #include <openkal/fs.h>
 
-namespace okl { extern char** g_envp; }
 
 namespace {
 
@@ -118,7 +118,7 @@ okl_long answered(int from, int* fd) {
 struct maker { order* o; char* stack; char** argv; };
 int make(void* arg) {
     maker& m = *static_cast<maker*>(arg);
-    if (by_helper()) enter_by_helper(*m.o, m.argv, okl::g_envp);
+    if (by_helper()) enter_by_helper(*m.o, m.argv, okl::environment());
     make_apart(*m.o, m.stack);
 }
 
@@ -310,7 +310,7 @@ bool is_durable(okl_ulong format) {
 }  // namespace okl::apart
 
 extern "C" int kal_fs_dir_apart(kal_dir base, kal_dir kept, kal_dir* out) {
-    const int b = okl::unpack(base.h), k = okl::unpack(kept.h);
+    const okl::directory b(base.h), k(kept.h);
     if (b < 0 || k < 0 || out == nullptr) return kal_err_invalid;
     if ((okl::rights::of(k) & okl::rights::read_only) != 0) return kal_err_permission;
     okl::kstatfs sf{};
