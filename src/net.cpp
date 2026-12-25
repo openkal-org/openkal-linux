@@ -1,11 +1,12 @@
 #include "sys.h"
 #include "handle.h"
+#include "lent.h"
 #include "endpoint.h"
 #include <openkal/conn.h>
 
 namespace okl {
 kal_uintptr volume_props_of(int fd);   // fs.cpp
-int local_address(kal_dir base, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen);
+int local_address(int dir, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen);
 }
 
 // openkal.net upon the kernel's socket calls.
@@ -101,7 +102,7 @@ int okl_net_listen(const kal_endpoint* local, kal_listener* out) {
                                     reinterpret_cast<okl_long>(&ss), len);
         okl::failed(r)) {
         okl::sys(okl::nr_close, fd);
-        return okl::translate(r);
+        return okl::bind_error(r);
     }
 
     // The backlog the kernel is asked for. A number rather than a name, because
@@ -141,10 +142,10 @@ int okl_net_accept(kal_listener l, kal_conn* out) {
 // descriptor --- the directory the caller holds, wherever it has since been
 // moved. The address holds 108 bytes, and a name that does not fit beside
 // that prefix is one this environment cannot place (kal_err_invalid). A
-// channel's rendezvous names its socket the same way (channel.cpp).
-int okl::local_address(kal_dir base, const char* name, kal_uintptr len,
+// channel's rendezvous names its socket the same way (channel.cpp). The caller
+// holds the descriptor until the kernel has read the address.
+int okl::local_address(int dir, const char* name, kal_uintptr len,
                        unsigned char (&addr)[110], okl_long& alen) {
-    const int dir = okl::unpack(base.h);
     if (dir < 0 || !okl::acceptable(name, len) || len == 0) return kal_err_invalid;
     for (kal_uintptr i = 0; i < len; ++i) if (name[i] == '/') return kal_err_invalid;
     if ((okl::volume_props_of(dir) & KAL_FS_PROP_LOCAL_ENDPOINT) == 0) return kal_err_not_supported;
@@ -171,12 +172,13 @@ int okl_net_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_liste
     if (out == nullptr) return kal_err_invalid;
     unsigned char addr[110] = {};
     okl_long alen = 0;
-    if (const int rc = okl::local_address(base, name, len, addr, alen); rc != kal_ok) return rc;
+    const okl::directory dir(base.h);
+    if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
     const okl_long fd = okl::sys(okl::nr_socket, 1 /* AF_UNIX */, okl::sock_stream | okl::sock_cloexec, 0);
     if (okl::failed(fd)) return okl::translate(fd);
     if (const okl_long r = okl::sys(okl::nr_bind, fd, reinterpret_cast<okl_long>(addr), alen); okl::failed(r)) {
         okl::sys(okl::nr_close, fd);
-        return r == -98 /* EADDRINUSE */ ? kal_err_exists : okl::translate(r);
+        return okl::translate(r);
     }
     if (const okl_long r = okl::sys(okl::nr_listen, fd, 128); okl::failed(r)) {
         okl::sys(okl::nr_close, fd);
@@ -191,7 +193,8 @@ int okl_net_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn
     if (out == nullptr) return kal_err_invalid;
     unsigned char addr[110] = {};
     okl_long alen = 0;
-    if (const int rc = okl::local_address(base, name, len, addr, alen); rc != kal_ok) return rc;
+    const okl::directory dir(base.h);
+    if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
     const okl_long fd = okl::sys(okl::nr_socket, 1 /* AF_UNIX */, okl::sock_stream | okl::sock_cloexec, 0);
     if (okl::failed(fd)) return okl::translate(fd);
     for (;;) {
@@ -199,9 +202,7 @@ int okl_net_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn
         if (okl::interrupted(r)) continue;
         if (okl::failed(r)) {
             okl::sys(okl::nr_close, fd);
-            // Nothing listening: no name, or a name a listener left behind.
-            return (r == -okl::e_noent || r == -111 /* ECONNREFUSED */) ? kal_err_not_found
-                                                                        : okl::translate(r);
+            return okl::translate(r);   // nothing listening: no name, or one a listener left behind
         }
         break;
     }

@@ -1,4 +1,5 @@
 #include "sys.h"
+#include "lent.h"
 #include <openkal/stream.h>
 
 extern "C" {
@@ -35,9 +36,7 @@ kal_intptr kal_stream_write(kal_stream s, const void* buf, kal_uintptr len) {
     const auto* p = static_cast<const unsigned char*>(buf);
     kal_uintptr done = 0;
     while (done < len) {
-        const okl_long r = okl::sys(okl::nr_write, static_cast<okl_long>(s.h),
-                                    reinterpret_cast<okl_long>(p + done),
-                                    static_cast<okl_long>(len - done));
+        const okl_long r = okl::put(static_cast<okl_long>(s.h), p + done, len - done);
         // An interrupted call is retried rather than reported. Clause 7.5: a
         // caller cannot distinguish this condition from a genuine failure
         // without knowledge of the environment, and an implementation that

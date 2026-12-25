@@ -5,10 +5,10 @@ kernel's own system calls and uses no C library, so a C library can be built abo
 
 ```toml
 [dependencies]
-openkal = "^0.27.4"
+openkal = "^0.27.5"
 
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = "^0.28.9"
+openkal-linux = "^0.28.10"
 ```
 
 Every interface of openkal is provided, on `x86_64`, `aarch64`, `riscv64` and `i386`. By default it borrows the
