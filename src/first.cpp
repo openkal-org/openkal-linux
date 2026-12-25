@@ -435,6 +435,20 @@ okl_long open_port(okl_u32 uid, okl_u32 gid) {
     return -okl::e_noent;
 }
 
+// What programs draw and compute by without a screen is a node of the machine's graphics card, which is its maker's: here
+// the program's user is whom the machine is for.
+void give_cards(okl_u32 uid, okl_u32 gid) {
+    each_entry("/dev/dri", [&](const char* node) {
+        static constexpr char kNode[] = "renderD";
+        for (okl_uptr i = 0; kNode[i] != 0; ++i)
+            if (node[i] != kNode[i]) return;
+        char path[80];
+        text p(path, sizeof path);
+        p << "/dev/dri/" << node;
+        sys(okl::nr_fchownat, okl::at_fdcwd, as(path), static_cast<okl_long>(uid), static_cast<okl_long>(gid), 0);
+    });
+}
+
 // --- the program -----------------------------------------------------------------------------
 
 // Whether a file is an ok image: by its name's ending, or the mark its identification carries (as the list of
@@ -549,6 +563,7 @@ bool asked(const char* name) {
     make_group(p.uid, p.gid, own);
     const okl_long console = open_console(p.uid, p.gid);
     const okl_long port = open_port(p.uid, p.gid);
+    give_cards(p.uid, p.gid);
     const okl_long plain = failed(console) ? 2 : console;
     const okl_long stream[3] = { failed(port) ? plain : port, failed(port) ? plain : port, plain };
     const okl_long program = start(p, stream, console, procs);

@@ -2,6 +2,12 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.9 adds
+
+A machine's first program gives the render nodes of its graphics cards, `/dev/dri/renderD*`, to the user the
+machine's program runs as (`src/first.cpp`), as it does the console and the control port: in a machine there is
+no device manager that would.
+
 ## What 0.28.8 corrects
 
 A message that carries a stream is received by a program whose standard input is closed. The stream then has
