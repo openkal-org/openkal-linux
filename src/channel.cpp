@@ -304,7 +304,7 @@ int okl_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_l
     if (okl::failed(fd)) return okl::translate(fd);
     if (const okl_long r = okl::sys(okl::nr_bind, fd, reinterpret_cast<okl_long>(addr), alen); okl::failed(r)) {
         okl::sys(okl::nr_close, fd);
-        return r == -98 /* EADDRINUSE */ ? kal_err_exists : okl::translate(r);
+        return okl::translate(r);
     }
     if (const okl_long r = okl::sys(okl::nr_listen, fd, 128); okl::failed(r)) {
         okl::sys(okl::nr_close, fd);
@@ -339,8 +339,7 @@ int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_
         if (okl::interrupted(r)) continue;
         if (okl::failed(r)) {
             okl::sys(okl::nr_close, fd);
-            // Nothing listening: no name, or a name a listener left behind.
-            return (r == -okl::e_noent || r == -111 /* ECONNREFUSED */) ? kal_err_not_found : okl::translate(r);
+            return okl::translate(r);   // nothing listening: no name, or one a listener left behind
         }
         break;
     }

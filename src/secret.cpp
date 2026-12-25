@@ -270,8 +270,7 @@ int connect_to(const address& a, int& fd_out) {
         if (okl::failed(r)) {
             okl::sys(okl::nr_close, fd);
             // Nothing listening is a session without a bus: no store.
-            return (r == -okl::e_noent || r == -111 /* ECONNREFUSED */ || r == -okl::e_acces) ? kal_err_not_found
-                                                                                             : okl::translate(r);
+            return r == -okl::e_acces ? kal_err_not_found : okl::translate(r);
         }
         break;
     }

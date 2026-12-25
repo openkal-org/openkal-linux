@@ -29,6 +29,11 @@ image and needs none.
 Corrected: an attenuation gives its place back when the last handle of its tree is released (`src/rights.cpp`). The
 table has 64, and the 65th attenuation in the life of a program was refused with `kal_err_no_memory`.
 
+Corrected: what is wrong with an endpoint is told apart (`src/sys.h`, `src/endpoint.h`), for a connection and a datagram
+alike: one that is taken is `kal_err_exists`, a connection to where nothing listens `kal_err_not_found`, an address this
+machine does not have `kal_err_invalid`, a family it does not have `kal_err_not_supported`. Each was `kal_err_io`; a name
+in a directory was told apart already.
+
 ## What 0.28.8 corrects
 
 A message that carries a stream is received by a program whose standard input is closed. The stream then has

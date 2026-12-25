@@ -492,6 +492,7 @@ enum : int {
     e_nospc = 28, e_spipe = 29, e_rofs = 30, e_pipe = 32, e_range = 34,
     e_nametoolong = 36, e_nosys = 38, e_notempty = 39, e_loop = 40,
     e_timedout = 110, e_connreset = 104, e_dquot = 122, e_notsock = 88, e_opnotsupp = 95,
+    e_afnosupport = 97, e_addrinuse = 98, e_addrnotavail = 99, e_connrefused = 111,
 };
 
 // --- constants the kernel defines ------------------------------------------
@@ -601,10 +602,14 @@ inline int translate(okl_long r) {
         case e_2big:                                     return 5;  // kal_err_no_space
         case e_acces: case e_perm: case e_rofs:          return 6;  // kal_err_permission
         // e_xdev: a name in another volume, which only a copy reaches.
-        case e_nosys: case e_opnotsupp: case e_xdev:     return 7;  // kal_err_not_supported
+        case e_nosys: case e_opnotsupp: case e_xdev:
+        case e_afnosupport:                              return 7;  // kal_err_not_supported
         case e_pipe: case e_connreset:                   return 8;  // kal_err_closed
-        case e_noent: case e_child: case e_nodev:        return 9;  // kal_err_not_found
-        case e_exist: case e_busy:                       return 10; // kal_err_exists
+        // e_connrefused, e_addrinuse: nothing listens at a place, or something is there
+        // already --- of a name in a directory and of an endpoint alike.
+        case e_noent: case e_child: case e_nodev:
+        case e_connrefused:                              return 9;  // kal_err_not_found
+        case e_exist: case e_busy: case e_addrinuse:     return 10; // kal_err_exists
         case e_notempty:                                 return 11; // kal_err_not_empty
         case e_isdir:                                    return 12; // kal_err_is_directory
         case e_notdir:                                   return 13; // kal_err_not_directory

@@ -63,6 +63,13 @@ inline int to_kernel(const kal_endpoint& ep, ksockaddr_storage& out, okl_long& l
     return kal_err_invalid;
 }
 
+// Why an endpoint could not be taken. An address this machine does not have is an
+// argument that is not valid; the kernel gives the same number to a connect that
+// finds no free port of its own, so it is read here and not by `translate'.
+inline int bind_error(okl_long r) {
+    return r == -e_addrnotavail ? static_cast<int>(kal_err_invalid) : translate(r);
+}
+
 // Fills an endpoint from a kernel address. A family this implementation does
 // not know leaves the endpoint zeroed and reports it, for the same reason.
 inline int from_kernel(const ksockaddr_storage& in, kal_endpoint& out) {
