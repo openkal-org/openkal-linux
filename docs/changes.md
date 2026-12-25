@@ -16,6 +16,9 @@ A program of this system that uses a library written above openkal states so by 
 - **Named values** are those the program has when one is asked for.
 - **Not claimed:** requests to end, samples and touches, the report of a fault.
 
+Whether a lock would be granted is answered without taking it (`KAL_LOCK_ASK`, `KAL_FS_PROP_LOCK_ASK`), by the
+kernel's own question (`F_OFD_GETLK`).
+
 ## What 0.28.8 corrects
 
 A message that carries a stream is received by a program whose standard input is closed. The stream then has

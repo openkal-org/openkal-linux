@@ -214,9 +214,10 @@ kal_uintptr volume_props(int fd) {
     // the read-only ones --- a lock excludes writers a read-only volume does not
     // have, which is a true answer and not a useful one. A format that could not
     // would have to be excluded by name here, and this kernel has none.
+    constexpr kal_uintptr locks = KAL_FS_PROP_LOCKS | KAL_FS_PROP_LOCK_ASK;
     const kal_uintptr conservative =
         KAL_FS_PROP_MODIFIED_TIME | KAL_FS_PROP_ATOMIC_RENAME
-        | KAL_FS_PROP_LOCKS | KAL_FS_PROP_CAPACITY;
+        | locks | KAL_FS_PROP_CAPACITY;
     // A NAME HELD OPEN IS REMOVED AT ONCE (0.17, clause 7.14) on every format
     // whose names the VFS itself keeps: `unlink' drops the entry and the inode
     // lives on until its last descriptor closes. Not in the conservative set,
@@ -254,11 +255,11 @@ kal_uintptr volume_props(int fd) {
         // rename cannot be atomic because there is no rename.
         case okl::fs_squashfs: case okl::fs_erofs:
             return KAL_FS_PROP_MODIFIED_TIME | KAL_FS_PROP_CASE_SENSITIVE
-                 | KAL_FS_PROP_LINKS | KAL_FS_PROP_LOCKS | KAL_FS_PROP_CAPACITY
+                 | KAL_FS_PROP_LINKS | locks | KAL_FS_PROP_CAPACITY
                  | KAL_FS_PROP_EXECUTABLE;
         case okl::fs_iso9660:
             return KAL_FS_PROP_MODIFIED_TIME | KAL_FS_PROP_CASE_SENSITIVE
-                 | KAL_FS_PROP_LOCKS | KAL_FS_PROP_CAPACITY;
+                 | locks | KAL_FS_PROP_CAPACITY;
 
         // The FAT family stores neither a case distinction nor a node that
         // names another. `symlink' on such a volume reports EPERM, and this is
@@ -1085,6 +1086,22 @@ static int lock_range(kal_file f, kal_u64 start, kal_u64 len,
     return okl::translate(r);
 }
 
+// Whether the lock would be granted now, and nothing is taken (openkal 0.27.5). The kernel has the
+// question; what it does not have is the same one about `flock' below, so a program that holds the
+// whole file by that alone is not seen.
+static int lock_asked(kal_file f, kal_u64 start, kal_u64 len, short type) {
+    const int fd = okl::unpack(f.h);
+    if (fd < 0) return kal_err_invalid;
+    okl::kflock fl{};
+    fl.l_type   = type;
+    fl.l_whence = okl::seek_set;
+    fl.l_start  = static_cast<okl_i64>(start);
+    fl.l_len    = static_cast<okl_i64>(len);
+    const okl_long r = okl::sys(okl::nr_fcntl, fd, okl::f_ofd_getlk, reinterpret_cast<okl_long>(&fl));
+    if (okl::failed(r)) return okl::translate(r);
+    return fl.l_type == okl::lock_unlock ? kal_ok : kal_err_again;
+}
+
 // THE WHOLE FILE IS ALSO LOCKED IN THE FAMILY THIS KERNEL'S OTHER PROGRAMS USE.
 //
 // This kernel keeps two families of file lock and neither excludes the other:
@@ -1122,6 +1139,7 @@ int kal_fs_lock(kal_file f, kal_u64 start, kal_u64 len, kal_uintptr mode) {
     // neither did not say what it wanted.
     if (shared == exclusive) return kal_err_invalid;
     const bool wait = (mode & KAL_LOCK_WAIT) != 0;
+    if (mode & KAL_LOCK_ASK) return wait ? kal_err_invalid : lock_asked(f, start, len, shared ? okl::lock_read : okl::lock_write);
     const int rc = lock_range(f, start, len, shared ? okl::lock_read : okl::lock_write, wait);
     if (rc != kal_ok || start != 0 || len != 0) return rc;
 
