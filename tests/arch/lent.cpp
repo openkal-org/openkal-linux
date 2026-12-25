@@ -3,6 +3,7 @@
 // this program, which has left it at its default, nor is left waiting; one that waits already is
 // the program's. Built and run beside tests/arch/runs.cpp by tools/arch-check.sh.
 #include <openkal/abort.h>
+#include <openkal/env.h>
 #include <openkal/process.h>
 #include <openkal/stream.h>
 #include <openkal/version.h>
@@ -22,9 +23,12 @@ static bool waits() {
     return (now & pipe_signal) != 0;
 }
 
-extern "C" int main(int, char**, char**) {
+extern "C" int main(int, char**, char** envp) {
     say("another's process\n");
     check((kal_props(KAL_IFACE_PROCESS) & KAL_PROCESS_PROP_LENT) != 0, "the statement is kept to");
+    kal_uintptr given = 0;
+    while (envp != nullptr && envp[given] != nullptr) ++given;
+    check(kal_env_var_count() == given, "without a C library, the named values are those of the start");
     okl::k_sigaction act{};
     okl::sys(okl::nr_rt_sigaction, 13, 0, as(&act), sizeof act.mask);
     check(act.handler == nullptr, "the signal is at its default");

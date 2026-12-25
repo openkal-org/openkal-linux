@@ -286,6 +286,10 @@ UTest values{"the_named_values_are_the_programs_now", [] {
     expect(eq(variable("OKL_LENT"), std::string("two"))) << "changed by the program";
     ::unsetenv("OKL_LENT");
     expect(eq(variable("OKL_LENT"), std::string("<none>"))) << "taken away by the program";
+    char** const all = environ;
+    environ = nullptr;      // what clearenv leaves
+    expect(eq(kal_env_var_count(), kal_uintptr{ 0 })) << "none, where the program has none";
+    environ = all;
 }};
 
 UTest started_programs{"a_started_program_begins_as_this_one_treats_the_signal", [] {

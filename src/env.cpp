@@ -167,8 +167,10 @@ bool recover(char*** argv_out, int* argc_out, char*** envp_out) {
 
 // THE VECTOR AS IT IS, IN ANOTHER'S PROCESS (0.28.9): the program changes its named values
 // through its C library, which moves the vector when it grows, and an image it opened
-// afterwards --- or asked of again --- is told what they are then.
-char** okl::environment() { return lent() && environ != nullptr ? environ : g_envp; }
+// afterwards --- or asked of again --- is told what they are then: none, where the library's
+// word is null. A program without a C library has no such word, and a weak name nothing
+// defines has no address to read.
+char** okl::environment() { return lent() && &environ != nullptr ? environ : g_envp; }
 
 extern "C" {
 
