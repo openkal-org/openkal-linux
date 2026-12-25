@@ -161,6 +161,9 @@ enum : okl_long {
     // A machine's first program (first.cpp).
     nr_setuid = 105, nr_setgid = 106, nr_setgroups = 116, nr_sethostname = 170,
     nr_sync = 162, nr_reboot = 169, nr_fchownat = 260, nr_chroot = 161,
+    // openkal 0.27.6: a directory's names watched, and who may use a file carried over
+    nr_inotify_init1 = 294, nr_inotify_add_watch = 254, nr_inotify_rm_watch = 255,
+    nr_setxattr = 188, nr_removexattr = 197, nr_fgetxattr = 193,
 };
 
 #elif defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
@@ -344,6 +347,9 @@ enum : okl_long {
     // A machine's first program, as on the other architecture.
     nr_setuid = 146, nr_setgid = 144, nr_setgroups = 159, nr_sethostname = 161,
     nr_sync = 81, nr_reboot = 142, nr_fchownat = 54, nr_chroot = 51,
+    // openkal 0.27.6, as on the other architecture.
+    nr_inotify_init1 = 26, nr_inotify_add_watch = 27, nr_inotify_rm_watch = 28,
+    nr_setxattr = 5, nr_removexattr = 14, nr_fgetxattr = 10,
 #if defined(__riscv)
     // Only here: the instruction cache made to observe the data path's writes
     // (arch/riscv/include/uapi/asm/unistd.h, __NR_arch_specific_syscall + 15).
@@ -461,6 +467,9 @@ enum : okl_long {
     // A machine's first program; the user and group calls are the thirty-two bit ones.
     nr_setuid = 213, nr_setgid = 214, nr_setgroups = 206, nr_sethostname = 74,
     nr_sync = 36, nr_reboot = 88, nr_fchownat = 298, nr_chroot = 61,
+    // openkal 0.27.6
+    nr_inotify_init1 = 332, nr_inotify_add_watch = 292, nr_inotify_rm_watch = 293,
+    nr_setxattr = 226, nr_removexattr = 235, nr_fgetxattr = 231,
     // Only here: the forms the functions below reach, and the thread pointer's
     // segment.
     nr_llseek = 140, nr_mmap2 = 192, nr_ftruncate64 = 194, nr_pread64_32 = 180,
@@ -474,6 +483,7 @@ enum : okl_long {
 
 // Calls added since every architecture takes one number (kernel 5.1 and later).
 enum : okl_long {
+    nr_openat2 = 437,   // openkal 0.27.6: a name of which no part is a link (5.6)
     nr_open_tree = 428, nr_move_mount = 429, nr_fsopen = 430, nr_fsconfig = 431, nr_fsmount = 432,
     nr_mount_setattr = 442,
 };
@@ -485,13 +495,13 @@ enum : okl_long {
 // C library and this implementation has none.
 enum : int {
     e_perm = 1, e_noent = 2, e_intr = 4, e_io = 5, e_2big = 7, e_noexec = 8, e_badf = 9,
-    e_srch = 3, e_child = 10,
+    e_srch = 3, e_nxio = 6, e_child = 10, e_nodata = 61,
     e_again = 11, e_nomem = 12, e_acces = 13, e_fault = 14, e_busy = 16,
     e_exist = 17, e_xdev = 18, e_nodev = 19, e_notdir = 20, e_isdir = 21,
     e_inval = 22, e_nfile = 23, e_mfile = 24, e_notty = 25, e_fbig = 27,
     e_nospc = 28, e_spipe = 29, e_rofs = 30, e_pipe = 32, e_range = 34,
     e_nametoolong = 36, e_nosys = 38, e_notempty = 39, e_loop = 40,
-    e_timedout = 110, e_connreset = 104, e_dquot = 122, e_notsock = 88, e_opnotsupp = 95,
+    e_timedout = 110, e_already = 114, e_inprogress = 115, e_connreset = 104, e_dquot = 122, e_notsock = 88, e_opnotsupp = 95,
     e_afnosupport = 97, e_addrinuse = 98, e_addrnotavail = 99, e_connrefused = 111,
 };
 
@@ -529,7 +539,7 @@ enum : int {
 enum : okl_long {
     o_rdonly = 0, o_wronly = 1, o_rdwr = 2,
     o_creat = 0100, o_excl = 0200, o_trunc = 01000, o_append = 02000,
-    o_cloexec = 02000000,
+    o_nonblock = 04000, o_cloexec = 02000000,
 
     // A descriptor that only NAMES a node, and the empty name `execveat' accepts
     // for it. See the start in `kal_process_spawn'.
@@ -894,6 +904,19 @@ inline okl_long openat(okl_long dirfd, okl_long path, okl_long flags, okl_long m
     flags |= 0100000;  // O_LARGEFILE
 #endif
     return sys(nr_openat, dirfd, path, flags, mode);
+}
+
+// A name of which no part is a link, the last one neither (openat2, Linux 5.6). One that is, is
+// -ELOOP. `mode' is of a file that may be made and zero otherwise, as the kernel has it.
+inline okl_long openat_unled(okl_long dirfd, const char* path, okl_long flags, okl_u32 mode = 0) {
+#if defined(__i386__)
+    flags |= 0100000;  // O_LARGEFILE
+#endif
+    struct { okl_u64 flags, mode, resolve; } how{ static_cast<okl_u64>(flags), mode, 0x04 | 0x02 /* NO_SYMLINKS, NO_MAGICLINKS */ };
+    okl_long r;
+    do r = sys(nr_openat2, dirfd, reinterpret_cast<okl_long>(path), reinterpret_cast<okl_long>(&how), sizeof how);
+    while (r == -e_intr);
+    return r;
 }
 
 // A rename that replaces: `renameat2' without flags where the table has no

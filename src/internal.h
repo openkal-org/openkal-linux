@@ -21,11 +21,12 @@ void okl_secret_close(kal_secret_store s);
 void okl_datagram_close(kal_datagram d);
 
 // net.cpp: the stream shape
-int okl_net_connect(const kal_endpoint* to, kal_conn* out);
+// The three that connect wait at most `ns' (0: as long as it lasts), and answer kal_err_again after it.
+int okl_net_connect(const kal_endpoint* to, okl_u64 ns, kal_conn* out);
 int okl_net_listen(const kal_endpoint* local, kal_listener* out);
 int okl_net_accept(kal_listener l, kal_conn* out);
 int okl_net_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out);
-int okl_net_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out);
+int okl_net_connect_at(kal_dir base, const char* name, kal_uintptr len, okl_u64 ns, kal_conn* out);
 kal_stream okl_net_stream(kal_conn c);
 int okl_net_peer(kal_conn c, kal_endpoint* out);
 int okl_net_local(kal_conn c, kal_endpoint* out);
@@ -34,7 +35,8 @@ int okl_net_shutdown(kal_conn c, int direction);
 void okl_net_close(kal_conn c);
 void okl_net_close_listener(kal_listener l);
 
-// conn.cpp: kal_conn_send; where `wait' is false, kal_err_again for what the peer has no room for yet
+// conn.cpp: kal_conn_open within a bound; kal_conn_send; where `wait' is false, kal_err_again for what the peer has no room for yet
+int okl_conn_open(kal_uintptr shape, const kal_place* at, okl_u64 ns, kal_conn* out);
 int okl_conn_send(kal_conn c, const kal_message* m, kal_uintptr* sent, bool wait);
 
 // channel.cpp: the message shapes, and the stream with handles
@@ -48,7 +50,7 @@ kal_stream okl_channel_stream(kal_conn c);
 int okl_channel_adopt(kal_stream s, kal_conn* out);
 int okl_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out);
 int okl_channel_accept(kal_listener l, kal_conn* out);
-int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out);
+int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okl_u64 ns, kal_conn* out);
 void okl_channel_listener_close(kal_listener l);
 int okl_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle* handles, kal_uintptr count,
                     kal_uintptr* sent, bool wait);

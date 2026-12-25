@@ -13,6 +13,7 @@ namespace okl::rights {
 inline constexpr okl_u32 read_only  = 1u;   // KAL_DIR_READ_ONLY
 inline constexpr okl_u32 unchanging = 2u;   // KAL_DIR_UNCHANGING
 inline constexpr okl_u32 recorded   = 4u;   // KAL_DIR_RECORDED
+inline constexpr okl_u32 unled      = 8u;   // KAL_DIR_NO_RESOLVE (0.28.12)
 
 extern volatile bool g_any;
 
@@ -31,6 +32,25 @@ bool derive(int parent, int child, const char* name, okl_uptr len);
 
 // The descriptor is being closed.
 void forget(int fd);
+
+// WHERE THE LAST PART OF A NAME IS FOUND (0.28.12), for an operation the kernel has no form of that
+// follows no link. Beneath a handle whose names lead nowhere (`unled') the parts before the last are
+// opened by the one form that has one, and the operation is upon the last part in what was opened;
+// beneath any other it is upon the whole name in the handle.
+struct last_part {
+    okl_long dir;           // or the negated error: what the operation answers then
+    const char* name;
+
+    // `name' is this caller's copy, and is cut where its last part begins.
+    last_part(int base, okl_u32 rights, char* whole);
+    ~last_part();
+    last_part(const last_part&) = delete;
+    last_part& operator=(const last_part&) = delete;
+private:
+    bool own_ = false;
+};
+// What such an operation answers for a failure: a link in the way is what the right withholds.
+int refused(okl_long r, okl_u32 rights);
 
 // What a name reached beneath `fd' was found to be, for a recorded handle:
 //   'r' read, 'w' written, 's' asked about and present, 'a' absent, 'l' listed.
@@ -53,5 +73,16 @@ void adopt(int fd, okl_u32 flags, int record, const char* prefix, okl_uptr prefi
 
 // The program is ending: every record is written, and ended with `e'.
 void end_of_program();
+
+// What the operations of openkal.fs ask before a change, and say after one and after a look.
+inline bool refused_write(int b) { return (of(b) & read_only) != 0; }
+inline void wrote(int b, const char* n, okl_uptr l) {
+    if (!g_any) return;
+    changed(b);
+    note(b, 'w', n, l);
+}
+inline void asked(int b, bool present, const char* n, okl_uptr l) {
+    if (g_any) note(b, present ? 's' : 'a', n, l);
+}
 
 }  // namespace okl::rights

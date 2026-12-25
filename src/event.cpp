@@ -1,4 +1,4 @@
-// openkal.event upon epoll(7), eventfd(2) and pidfd_open(2) (openkal 0.27.1, clause 7.24).
+// openkal.event upon epoll(7), eventfd(2), pidfd_open(2) and inotify(7) (openkal 0.27.1, clause 7.24).
 //
 // A COMPLETION QUEUE OVER A READINESS ONE, WITH NOTHING WATCHING BETWEEN TWO WAITS. epoll reports
 // that a descriptor would transfer without blocking; the operation the caller submitted --- the
@@ -28,7 +28,9 @@
 #include "handle.h"
 #include "lent.h"
 #include "internal.h"
+#include "names.h"
 #include <openkal/event.h>
+#include <openkal/fs.h>
 #include <openkal/conn.h>
 #include <openkal/process.h>
 #include <openkal/memory.h>
@@ -40,7 +42,7 @@ namespace {
 constexpr unsigned kMagic = 0x6b65766eu;   // "kevn"
 constexpr kal_uintptr kPipeBuf = 4096;     // PIPE_BUF: what a writable pipe has room for
 
-enum class op_kind : unsigned { read, write, recv, send, accept, exit };
+enum class op_kind : unsigned { read, write, recv, send, accept, exit, watch };
 
 struct op {
     bool          used = false;
@@ -54,6 +56,7 @@ struct op {
     kal_uintptr   len = 0;
     kal_uintptr   moved = 0;      // a write's progress: what earlier reports moved
     kal_message*  msg = nullptr;
+    int           watched = 0;    // a directory's number in the queue's watch
 };
 
 struct done { kal_u64 tag; kal_intptr result; kal_uintptr word, count; };
@@ -61,6 +64,7 @@ struct done { kal_u64 tag; kal_intptr result; kal_uintptr word, count; };
 struct queue {
     unsigned     magic = kMagic;
     int          ep = -1, wake = -1;
+    int          watch = -1;      // inotify(7), from the first directory on
     int          lock = 0;
     int          waiting = 0;
     op*          ops = nullptr;
@@ -112,11 +116,12 @@ bool finish(queue* q, kal_u64 tag, kal_intptr result, kal_uintptr word = 0, kal_
 
 bool reads(op_kind k) { return k != op_kind::write && k != op_kind::send; }
 
-// What the epoll set asks of `fd': the union of what its operations wait for.
+// What the epoll set asks of `fd': the union of what its operations wait for. A directory's names are told by
+// the queue's watch and not by the directory.
 unsigned interest(queue* q, int fd) {
     unsigned e = 0;
     for (kal_uintptr i = 0; i < q->ops_cap; ++i)
-        if (q->ops[i].used && q->ops[i].fd == fd) e |= reads(q->ops[i].kind) ? okl::epoll_in : okl::epoll_out;
+        if (q->ops[i].used && q->ops[i].fd == fd && q->ops[i].kind != op_kind::watch) e |= reads(q->ops[i].kind) ? okl::epoll_in : okl::epoll_out;
     return e;
 }
 
@@ -129,7 +134,19 @@ void update(queue* q, int fd, unsigned was) {
     okl::sys(okl::nr_epoll_ctl, q->ep, how, fd, reinterpret_cast<okl_long>(&ev));
 }
 
+// Whether another operation has the directory of this number: two handles of one directory have one.
+bool watched(queue* q, int number) {
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i)
+        if (q->ops[i].used && q->ops[i].kind == op_kind::watch && q->ops[i].watched == number) return true;
+    return false;
+}
+
 void drop(queue* q, op& o) {
+    if (o.kind == op_kind::watch) {
+        o.used = false;
+        if (!watched(q, o.watched)) okl::sys(okl::nr_inotify_rm_watch, q->watch, o.watched);
+        return;
+    }
     const int fd = o.fd;
     const unsigned was = interest(q, fd);
     const bool own = o.own;
@@ -206,10 +223,51 @@ void perform(queue* q, op& o) {
             count = static_cast<kal_uintptr>(terminated);
             break;
         }
+        case op_kind::watch: return;   // completed by what the watch tells (look)
     }
     const kal_u64 tag = o.tag;
     drop(q, o);
     finish(q, tag, result, word, count);
+}
+
+// WHAT THE WATCH TELLS: a directory's number and what happened in it, which completes the operations upon that
+// directory and is not told on. Where the kernel had no room for more it says so with no number, and every one
+// completes: each caller looks. One about a directory nobody waits for any more is nothing.
+void look(queue* q) {
+    alignas(8) char buf[4096];
+    for (;;) {
+        okl_long n;
+        do n = okl::sys(okl::nr_read, q->watch, reinterpret_cast<okl_long>(buf), sizeof buf); while (okl::interrupted(n));
+        if (okl::failed(n) || n == 0) return;
+        for (okl_long at = 0; at < n;) {
+            struct told { int number; okl_u32 what, pair, len; };
+            const auto& t = *reinterpret_cast<const told*>(buf + at);
+            at += static_cast<okl_long>(sizeof(told) + t.len);
+            for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
+                op& o = q->ops[i];
+                if (!o.used || o.kind != op_kind::watch || (t.number != -1 && o.watched != t.number)) continue;
+                const kal_u64 tag = o.tag;
+                drop(q, o);
+                finish(q, tag, 0);
+            }
+        }
+    }
+}
+
+// The queue's watch, made with the first directory. The caller holds the lock.
+int start_watch(queue* q) {
+    if (q->watch >= 0) return kal_ok;
+    const okl_long fd = okl::sys(okl::nr_inotify_init1, okl::o_nonblock | okl::o_cloexec);
+    // Every program of a person's has so many together.
+    if (fd == -okl::e_mfile || fd == -okl::e_nospc) return kal_err_no_space;
+    if (okl::failed(fd)) return okl::translate(fd);
+    okl::kepoll_event ev{ okl::epoll_in, static_cast<okl_u64>(fd) };
+    if (const okl_long r = okl::sys(okl::nr_epoll_ctl, q->ep, okl::epoll_ctl_add, fd, reinterpret_cast<okl_long>(&ev)); okl::failed(r)) {
+        okl::sys(okl::nr_close, fd);
+        return okl::translate(r);
+    }
+    q->watch = static_cast<int>(fd);
+    return kal_ok;
 }
 
 // One more operation upon `fd'. kal_err_again where one already waits in the same direction.
@@ -222,7 +280,7 @@ int submit(kal_event qh, op o) {
     spin_lock(q->lock);
     for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
         const op& p = q->ops[i];
-        if (p.used && ((p.fd == o.fd && reads(p.kind) == reads(o.kind)) || (o.kind == op_kind::exit && p.kind == op_kind::exit && p.word == o.word))) {
+        if (p.used && p.kind != op_kind::watch && ((p.fd == o.fd && reads(p.kind) == reads(o.kind)) || (o.kind == op_kind::exit && p.kind == op_kind::exit && p.word == o.word))) {
             spin_unlock(q->lock);
             if (o.own) okl::sys(okl::nr_close, o.fd);
             return kal_err_again;
@@ -307,7 +365,7 @@ kal_uintptr event_props() {
         __atomic_store_n(&exits, okl::failed(fd) ? 0 : 1, __ATOMIC_RELEASE);
     }
     return KAL_EVENT_PROP_PIPE | KAL_EVENT_PROP_CONN | KAL_EVENT_PROP_MESSAGE | KAL_EVENT_PROP_SEND | KAL_EVENT_PROP_FILE
-         | KAL_EVENT_PROP_TERMINAL
+         | KAL_EVENT_PROP_TERMINAL | KAL_EVENT_PROP_WATCH | KAL_EVENT_PROP_WATCH_WRITES
          | (__atomic_load_n(&exits, __ATOMIC_ACQUIRE) ? KAL_EVENT_PROP_EXIT : 0);
 }
 
@@ -322,6 +380,7 @@ void event_close(kal_event qh) {
         if (q->ops[i].used && q->ops[i].own) okl::sys(okl::nr_close, q->ops[i].fd);
     okl::sys(okl::nr_close, q->ep);
     okl::sys(okl::nr_close, q->wake);
+    if (q->watch >= 0) okl::sys(okl::nr_close, q->watch);
     if (q->ops) kal_free(q->ops, q->ops_cap * sizeof(op), alignof(op));
     if (q->ready) kal_free(q->ready, q->ready_cap * sizeof(done), alignof(done));
     q->magic = 0;
@@ -395,6 +454,48 @@ int kal_event_exit(kal_event q, kal_process p, kal_u64 tag) {
     op o;
     o.kind = op_kind::exit; o.tag = tag; o.fd = fd; o.own = true; o.word = p.h;
     return submit(q, o);
+}
+
+// inotify(7) upon the directory by the name of its descriptor: whichever name it has, or none.
+//
+// A VOLUME WHOSE NAMES THE KERNEL ITSELF KEEPS tells of every change; of one kept by another computer, or by a
+// program, it tells what this computer did, and a caller that waited for the rest would wait for ever.
+int kal_event_watch(kal_event qh, kal_dir d, kal_u64 tag) {
+    queue* q = of(qh);
+    const okl::directory dir(d.h);
+    if (!q || dir < 0) return kal_err_invalid;
+    if (!okl::descriptor_names() || !(okl::volume_props_of(dir) & KAL_FS_PROP_REMOVE_OPEN)) return kal_err_not_supported;
+    op o;
+    o.kind = op_kind::watch; o.tag = tag; o.fd = dir; o.word = d.h;
+    const okl::descriptor_name name(o.fd);
+    spin_lock(q->lock);
+    kal_uintptr slot = q->ops_cap;
+    int e = kal_ok;
+    for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
+        if (!q->ops[i].used) { if (slot == q->ops_cap) slot = i; continue; }
+        if (q->ops[i].kind == op_kind::watch && q->ops[i].word == o.word) e = kal_err_again;
+    }
+    if (e == kal_ok && slot == q->ops_cap && !grow(q->ops, q->ops_cap, q->ops_cap + 1)) e = kal_err_no_memory;
+    if (e == kal_ok) e = start_watch(q);
+    bool told = false;
+    if (e == kal_ok) {
+        // What happened before this submission belongs to the ones before it.
+        const kal_uintptr had = q->ready_n;
+        look(q);
+        told = q->ready_n != had;
+        // Made, removed, renamed; written; and the directory itself gone.
+        constexpr okl_long what = 0x100 | 0x200 | 0x40 | 0x80 | 0x2 | 0x8 | 0x400 | 0x800, only_directory = 0x01000000;
+        const okl_long r = okl::sys(okl::nr_inotify_add_watch, q->watch, reinterpret_cast<okl_long>(name.buf), what | only_directory);
+        if (okl::failed(r)) e = r == -okl::e_nospc ? kal_err_no_space : okl::translate(r);
+        else {
+            o.watched = static_cast<int>(r);
+            o.used = true;
+            q->ops[slot] = o;
+        }
+    }
+    spin_unlock(q->lock);
+    if (told) ring(q);
+    return e;
 }
 
 int kal_event_post(kal_event qh, kal_u64 tag) {
@@ -476,12 +577,18 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
                 okl::sys(okl::nr_read, q->wake, reinterpret_cast<okl_long>(&v), sizeof v);
                 continue;
             }
+            if (fd == q->watch) {
+                spin_lock(q->lock);
+                look(q);
+                spin_unlock(q->lock);
+                continue;
+            }
             const bool in = got & (okl::epoll_in | okl::epoll_hup | okl::epoll_err);
             const bool out_ = got & (okl::epoll_out | okl::epoll_hup | okl::epoll_err);
             spin_lock(q->lock);
             for (kal_uintptr j = 0; j < q->ops_cap; ++j) {
                 op& o = q->ops[j];
-                if (!o.used || o.fd != fd) continue;
+                if (!o.used || o.fd != fd || o.kind == op_kind::watch) continue;
                 if (reads(o.kind) ? in : out_) perform(q, o);
             }
             spin_unlock(q->lock);

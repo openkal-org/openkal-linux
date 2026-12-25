@@ -1,6 +1,7 @@
 #include "sys.h"
 #include "handle.h"
 #include "lent.h"
+#include "names.h"
 #include "rights.h"
 #include "apart.h"
 #include "view.h"
@@ -15,15 +16,13 @@ namespace {
 // change something beneath a read-only handle is refused before it is asked of
 // the kernel; one that did change something is recorded, and what a handle that
 // states nothing changes has listed no longer holds.
-inline bool refused_write(int b) { return (okl::rights::of(b) & okl::rights::read_only) != 0; }
-inline void wrote(int b, const char* n, kal_uintptr l) {
-    if (!okl::rights::g_any) return;
-    okl::rights::changed(b);
-    okl::rights::note(b, 'w', n, l);
-}
-inline void asked(int b, bool present, const char* n, kal_uintptr l) {
-    if (okl::rights::g_any) okl::rights::note(b, present ? 's' : 'a', n, l);
-}
+using okl::rights::last_part;
+using okl::rights::refused;
+using okl::rights::refused_write;
+using okl::rights::wrote;
+using okl::rights::asked;
+using okl::descriptor_name;
+using okl::descriptor_names;
 
 
 // The directories this implementation supplies. A hosted system does not
@@ -306,6 +305,21 @@ namespace okl {
 // (openkal.net's rendezvous at a name).
 kal_uintptr volume_props_of(int fd) { return volume_props(fd); }
 
+// WHETHER THE KERNEL NAMES A DESCRIPTOR (/proc/self/fd), which a name with
+// every link followed is read from (0.23). Asked once: /proc is mounted for the
+// process or it is not, whatever the volume.
+bool descriptor_names() {
+    static int known = -1;
+    if (known < 0) {
+        char b[8];
+        known = okl::failed(okl::sys(okl::nr_readlinkat, okl::at_fdcwd,
+                                     reinterpret_cast<okl_long>("/proc/self/cwd"),
+                                     reinterpret_cast<okl_long>(b), static_cast<okl_long>(sizeof b))) ? 0 : 1;
+    }
+    return known == 1;
+}
+
+
 // THE PROPERTIES OF A VOLUME, ONCE PER VOLUME (0.21). An enquiry that wants
 // whether a file may be started asks its volume (a format that records no such
 // bit answers nothing), and asked `fstatfs' once per enquiry: a compiler run as
@@ -451,6 +465,8 @@ struct listing {
     int      doomed;   // its directory was closed while it was busy
     okl_uptr used;
     okl_uptr pos;
+    bool     apart;    // of what was changed (kal_fs_apart_begin): its entries are an overlay's
+    bool     anew;     // and beneath a directory in which nothing is the base's
     char     buf[8192];
 };
 
@@ -475,6 +491,36 @@ void listings_unlock() { __atomic_store_n(&g_listings_held, 0, __ATOMIC_RELEASE)
 void listing_release(listing* s) {
     okl::sys(okl::nr_close, s->fd);
     kal_free(s, sizeof(listing), alignof(listing));
+}
+
+// One more, of what `fd' has open, which is the listing's from now on also where there is no memory for it.
+listing* listing_begun(int fd, okl_uptr dir, bool apart = false, bool anew = false) {
+    auto* s = static_cast<listing*>(kal_alloc(sizeof(listing), alignof(listing)));
+    if (s == nullptr) { okl::sys(okl::nr_close, fd); return nullptr; }
+    s->fd = fd; s->dir = dir; s->busy = 0; s->doomed = 0; s->used = 0; s->pos = 0; s->apart = apart; s->anew = anew;
+    listings_lock(); s->next = g_listings; g_listings = s; listings_unlock();
+    return s;
+}
+
+// The next entry of what is listed, or null at the end and where the kernel refuses (`why').
+okl::kdirent64* listing_entry(listing* s, okl_long* why) {
+    for (;;) {
+        if (s->pos >= s->used) {
+            okl_long r;
+            do r = okl::sys(okl::nr_getdents64, s->fd, reinterpret_cast<okl_long>(s->buf), static_cast<okl_long>(sizeof s->buf));
+            while (okl::interrupted(r));
+            *why = r;
+            if (okl::failed(r) || r == 0) return nullptr;
+            s->used = static_cast<okl_uptr>(r);
+            s->pos  = 0;
+        }
+        auto* e = reinterpret_cast<okl::kdirent64*>(s->buf + s->pos);
+        s->pos += e->reclen;
+        // The two entries that name the directory and its parent are omitted.
+        // They exist to support ascent, which this interface does not offer.
+        if (e->name[0] == '.' && (e->name[1] == '\0' || (e->name[1] == '.' && e->name[2] == '\0'))) continue;
+        return e;
+    }
 }
 
 // Ends every listing begun upon `dir'. What is ended is unlinked under the lock
@@ -523,6 +569,40 @@ bool listing_take(listing* s, okl_uptr dir) {
     }
 }
 
+// --- the marks of an overlay (kal_fs_apart_begin) ---------------------------------------------
+
+enum class mark { none, opaque, unknown };
+
+mark mark_of(okl_long directory) {
+    char v = 0;
+    const auto as = [](const void* p) { return reinterpret_cast<okl_long>(p); };
+    const okl_long opaque = okl::sys(okl::nr_fgetxattr, directory, as("user.overlay.opaque"), as(&v), 1);
+    if (okl::failed(opaque) && opaque != -okl::e_nodata) return mark::unknown;
+    if (opaque == 1 && v != 'y') return mark::unknown;
+    // Asked for its length alone: whether it has one.
+    if (okl::sys(okl::nr_fgetxattr, directory, as("user.overlay.redirect"), 0, 0) != -okl::e_nodata) return mark::unknown;
+    return opaque == 1 ? mark::opaque : mark::none;
+}
+
+int changed_how(int in, const okl::kdirent64& e, bool anew, int* what) {
+    int type = e.type;
+    if (type == 0 || type == 2 /* DT_UNKNOWN, DT_CHR */) {
+        okl::kstat st{};
+        if (const okl_long r = okl::fstatat(in, e.name, &st, okl::at_symlink_nofollow); okl::failed(r)) return okl::translate(r);
+        const okl_u32 format = st.mode & okl::s_ifmt;
+        if (format == 0020000 /* S_IFCHR */ && st.rdev == 0) { *what = KAL_APART_REMOVED; return kal_ok; }
+        type = format == okl::s_ifdir ? okl::dt_dir : okl::dt_reg;
+    }
+    if (type != okl::dt_dir) { *what = KAL_APART_WRITTEN; return kal_ok; }
+    const okl_long fd = okl::openat(in, reinterpret_cast<okl_long>(e.name), okl::o_rdonly | okl::o_directory | okl::o_nofollow | okl::o_cloexec);
+    if (okl::failed(fd)) return okl::translate(fd);
+    const mark m = mark_of(fd);
+    okl::sys(okl::nr_close, fd);
+    if (m == mark::unknown) return kal_err_not_supported;
+    *what = anew || m == mark::opaque ? KAL_APART_REPLACED : KAL_APART_BENEATH;
+    return kal_ok;
+}
+
 // Gives `s' back, and releases it if it reached its end or its directory was
 // closed while it was being read.
 void listing_give(listing* s, bool ended) {
@@ -565,6 +645,58 @@ int directory_of_the_program(kal_uintptr index, kal_dir* out, char* name_out, ka
     return kal_ok;
 }
 
+// --- a name that leads nowhere else (0.28.12, KAL_DIR_NO_RESOLVE) ------------------------
+
+// Whether this kernel has the form of opening it rests on (5.6), and lets this program use it.
+bool walks_unled() {
+    static int known = -1;
+    if (known < 0) {
+        const okl_long fd = okl::openat_unled(okl::at_fdcwd, ".", dir_handle_flags);
+        if (!okl::failed(fd)) okl::sys(okl::nr_close, fd);
+        known = fd == -okl::e_nosys || fd == -okl::e_perm ? 0 : 1;
+    }
+    return known == 1 && descriptor_names();
+}
+
+// Nothing but a file or a directory, and nothing waited for: a pipe is opened without its other end and
+// closed again. The flag that sees to it means nothing to a file and is taken off, so that a descriptor
+// handed on is as any other.
+okl_long open_unled(int base, const char* name, okl_long flags) {
+    const okl_long fd = okl::openat_unled(base, name, flags | okl::o_nonblock, flags & okl::o_creat ? 0666 : 0);
+    // A pipe nobody reads, a socket: what is there and is not opened.
+    if (fd == -okl::e_nxio) return -okl::e_acces;
+    if (okl::failed(fd)) return fd;
+    okl::kstat st{};
+    const okl_long r = okl::fstat(fd, &st);
+    const int kind = okl::failed(r) ? kal_node_other : kind_of(st.mode);
+    if (kind != kal_node_file && kind != kal_node_directory) { okl::sys(okl::nr_close, fd); return -okl::e_acces; }
+    okl::sys(okl::nr_fcntl, fd, 4 /* F_SETFL */, flags & (okl::o_append | 3));
+    return fd;
+}
+
+// A node to be marked --- its time, whether it may be started --- by the kernel's calls that take a name and
+// follow a link that has it. Beneath a handle whose names lead nowhere the node is opened for its name alone,
+// and marked by the name of that descriptor.
+struct marked_node {
+    okl_long dir;
+    const char* name;
+    okl_long why = 0;       // the negated error where it is not found (`at_fdcwd' reads as one)
+    marked_node(int base, okl_u32 rights, const char* whole) : dir(base), name(whole), own_(-1), by_(0) {
+        if (!(rights & okl::rights::unled)) return;
+        own_ = okl::openat_unled(base, whole, okl::o_path | okl::o_cloexec);
+        if (okl::failed(own_)) { why = own_; return; }
+        dir = okl::at_fdcwd;
+        by_ = descriptor_name(own_);
+        name = by_.buf;
+    }
+    ~marked_node() { if (own_ >= 0) okl::sys(okl::nr_close, own_); }
+    marked_node(const marked_node&) = delete;
+    marked_node& operator=(const marked_node&) = delete;
+private:
+    okl_long own_;
+    descriptor_name by_;
+};
+
 }  // namespace
 
 extern "C" {
@@ -595,11 +727,11 @@ int kal_fs_open_dir(kal_dir base, const char* name, kal_uintptr len, kal_dir* ou
         asked(b, false, name, len);
         return kal_err_not_found;
     }
-    const okl_long fd = okl::openat( b, reinterpret_cast<okl_long>(t.buf),
-                                 dir_handle_flags, 0);
+    const okl_long fd = rights & okl::rights::unled ? okl::openat_unled(b, t.buf, dir_handle_flags)
+                                                    : okl::openat(b, reinterpret_cast<okl_long>(t.buf), dir_handle_flags, 0);
     if (okl::failed(fd)) {
         if (rights && (fd == -okl::e_noent || fd == -okl::e_notdir)) asked(b, false, name, len);
-        return okl::translate(fd);
+        return refused(fd, rights);
     }
     // A directory opened beneath a handle with rights has them; where the table
     // has no room the directory is not handed out with more than its base.
@@ -646,10 +778,11 @@ int kal_fs_open(kal_dir base, const char* name, kal_uintptr len,
         asked(b, false, name, len);
         return kal_err_not_found;
     }
-    const okl_long fd = okl::openat( b, reinterpret_cast<okl_long>(t.buf), f, 0666);
+    const okl_long fd = rights & okl::rights::unled ? open_unled(b, t.buf, f)
+                                                    : okl::openat(b, reinterpret_cast<okl_long>(t.buf), f, 0666);
     if (okl::failed(fd)) {
         if (rights && (fd == -okl::e_noent || fd == -okl::e_notdir)) asked(b, false, name, len);
-        return okl::translate(fd);
+        return refused(fd, rights);
     }
     if (rights) {
         if (changes) wrote(b, name, len);
@@ -753,8 +886,12 @@ int kal_fs_info(kal_dir base, const char* name, kal_uintptr len,
     // another name was reported as that node while opening it reached a file.
     // A C library above reported a link where the host reports a regular file,
     // and one symbolic link made a whole tree uncopyable.
-    const okl_long at = (flags & KAL_FS_NO_RESOLVE) ? okl::at_symlink_nofollow : 0;
-    const okl_long r = okl::fstatat(b, t.buf, &st, at);
+    const okl_long at = (flags & KAL_FS_NO_RESOLVE) || (rights & okl::rights::unled) ? okl::at_symlink_nofollow : 0;
+    const last_part l(b, rights, t.buf);
+    const okl_long r = okl::failed(l.dir) ? l.dir : okl::fstatat(l.dir, l.name, &st, at);
+    // Asked what the link leads to, beneath a handle whose names lead nowhere.
+    const bool leads = !okl::failed(r) && !(flags & KAL_FS_NO_RESOLVE) && kind_of(st.mode) == kal_node_link;
+    if (leads || (r == -okl::e_loop && (rights & okl::rights::unled))) return kal_err_permission;
     if (okl::failed(r)) {
         // Clause 7.7: enquiry about a name that does not exist is answered,
         // not refused. A component of the name that is not a directory is the
@@ -823,10 +960,11 @@ int kal_fs_set_modified_at(kal_dir base, const char* name, kal_uintptr len,
     times[1].nsec = static_cast<okl_i64>(modified_ns % 1000000000u);
 
     // Resolves, because opening resolves and this is stated to agree with it.
-    const okl_long r = okl::sys(okl::nr_utimensat, b,
-                                reinterpret_cast<okl_long>(t.buf),
-                                reinterpret_cast<okl_long>(times), 0);
-    if (okl::failed(r)) return okl::translate(r);
+    const okl_u32 rights = okl::rights::of(b);
+    const marked_node n(b, rights, t.buf);
+    const okl_long r = n.why != 0 ? n.why : okl::sys(okl::nr_utimensat, n.dir, reinterpret_cast<okl_long>(n.name),
+                                                             reinterpret_cast<okl_long>(times), 0);
+    if (okl::failed(r)) return refused(r, rights);
     wrote(b, name, len);
     return kal_ok;
 }
@@ -844,8 +982,10 @@ int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len,
     if (refused_write(b)) return kal_err_permission;
 
     okl::kstat st{};
-    okl_long r = okl::fstatat(b, t.buf, &st, 0);
-    if (okl::failed(r)) return okl::translate(r);
+    const okl_u32 rights = okl::rights::of(b);
+    const marked_node n(b, rights, t.buf);
+    okl_long r = n.why != 0 ? n.why : okl::fstatat(n.dir, n.name, &st, 0);
+    if (okl::failed(r)) return refused(r, rights);
     const int k = kind_of(st.mode);
     if (k == kal_node_directory) return kal_err_is_directory;
     if (k != kal_node_file) return kal_err_invalid;
@@ -855,7 +995,7 @@ int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len,
                                           : (mode & ~0111u);
     if (next == mode) return kal_ok;
     // Resolves, as the enquiry above did, so the node changed is the node read.
-    r = okl::sys(okl::nr_fchmodat, b, reinterpret_cast<okl_long>(t.buf),
+    r = okl::sys(okl::nr_fchmodat, n.dir, reinterpret_cast<okl_long>(n.name),
                  static_cast<okl_long>(next));
     if (okl::failed(r)) return okl::translate(r);
     wrote(b, name, len);
@@ -867,8 +1007,10 @@ int kal_fs_mkdir(kal_dir base, const char* name, kal_uintptr len) {
     if (b < 0 || !okl::acceptable(name, len)) return kal_err_invalid;
     okl::terminated t(name, len); if (!t.ok) return kal_err_invalid;
     if (refused_write(b)) return kal_err_permission;
-    const okl_long r = okl::sys(okl::nr_mkdirat, b, reinterpret_cast<okl_long>(t.buf), 0777);
-    if (okl::failed(r)) return okl::translate(r);
+    const okl_u32 rights = okl::rights::of(b);
+    const last_part l(b, rights, t.buf);
+    const okl_long r = okl::failed(l.dir) ? l.dir : okl::sys(okl::nr_mkdirat, l.dir, reinterpret_cast<okl_long>(l.name), 0777);
+    if (okl::failed(r)) return refused(r, rights);
     wrote(b, name, len);
     return kal_ok;
 }
@@ -878,56 +1020,20 @@ int kal_fs_remove(kal_dir base, const char* name, kal_uintptr len) {
     if (b < 0 || !okl::acceptable(name, len)) return kal_err_invalid;
     okl::terminated t(name, len); if (!t.ok) return kal_err_invalid;
     if (refused_write(b)) return kal_err_permission;
-    okl_long r = okl::sys(okl::nr_unlinkat, b, reinterpret_cast<okl_long>(t.buf), 0);
+    const okl_u32 rights = okl::rights::of(b);
+    const last_part l(b, rights, t.buf);
+    if (okl::failed(l.dir)) return refused(l.dir, rights);
+    okl_long r = okl::sys(okl::nr_unlinkat, l.dir, reinterpret_cast<okl_long>(l.name), 0);
     if (!okl::failed(r)) { wrote(b, name, len); return kal_ok; }
     // One operation removes a name, and the kernel distinguishes two kinds of
     // name where this interface does not.
     if (r == -okl::e_isdir || r == -okl::e_perm) {
-        const okl_long d = okl::sys(okl::nr_unlinkat, b, reinterpret_cast<okl_long>(t.buf),
+        const okl_long d = okl::sys(okl::nr_unlinkat, l.dir, reinterpret_cast<okl_long>(l.name),
                                     okl::at_removedir);
         if (!okl::failed(d)) { wrote(b, name, len); return kal_ok; }
         r = d;
     }
     return okl::translate(r);
-}
-
-int kal_fs_rename(kal_dir from, const char* a, kal_uintptr alen,
-                  kal_dir to,   const char* b, kal_uintptr blen) {
-    const okl::directory f(from.h), t2(to.h);
-    if (f < 0 || t2 < 0 || !okl::acceptable(a, alen) || !okl::acceptable(b, blen)) return kal_err_invalid;
-    okl::terminated ta(a, alen), tb(b, blen);
-    if (!ta.ok || !tb.ok) return kal_err_invalid;
-    if (refused_write(f) || refused_write(t2)) return kal_err_permission;
-    const okl_long r = okl::renameat(f, ta.buf, t2, tb.buf);
-    if (okl::failed(r)) return okl::translate(r);
-    wrote(f, a, alen);
-    wrote(t2, b, blen);
-    return kal_ok;
-}
-
-// A RENAME THAT DOES NOT REPLACE (0.17) is the kernel's own: `renameat2' with
-// RENAME_NOREPLACE tests and renames in one act. A format that does not
-// implement the flag answers EINVAL, and a kernel before 3.15 ENOSYS; both are
-// a volume that cannot, which `kal_fs_props' answers before the call for the
-// formats this file knows.
-int kal_fs_rename_flags(kal_dir from, const char* a, kal_uintptr alen,
-                        kal_dir to,   const char* b, kal_uintptr blen,
-                        kal_uintptr flags) {
-    if ((flags & ~static_cast<kal_uintptr>(KAL_RENAME_NO_REPLACE)) != 0) return kal_err_invalid;
-    if (flags == 0) return kal_fs_rename(from, a, alen, to, b, blen);
-    const okl::directory f(from.h), t2(to.h);
-    if (f < 0 || t2 < 0 || !okl::acceptable(a, alen) || !okl::acceptable(b, blen)) return kal_err_invalid;
-    if ((volume_props(t2) & KAL_FS_PROP_RENAME_NO_REPLACE) == 0) return kal_err_not_supported;
-    okl::terminated ta(a, alen), tb(b, blen);
-    if (!ta.ok || !tb.ok) return kal_err_invalid;
-    if (refused_write(f) || refused_write(t2)) return kal_err_permission;
-    const okl_long r = okl::sys(okl::nr_renameat2, f, reinterpret_cast<okl_long>(ta.buf),
-                                t2, reinterpret_cast<okl_long>(tb.buf), 1 /* RENAME_NOREPLACE */);
-    if (r == -okl::e_inval || r == -okl::e_nosys) return kal_err_not_supported;
-    if (okl::failed(r)) return okl::translate(r);
-    wrote(f, a, alen);
-    wrote(t2, b, blen);
-    return kal_ok;
 }
 
 // Enumeration holds a descriptor of its own, obtained by opening the directory
@@ -940,11 +1046,8 @@ int kal_fs_list_begin(kal_dir d, kal_uintptr* iter) {
     const okl_long own = okl::openat( fd, reinterpret_cast<okl_long>("."),
                                   okl::o_rdonly | okl::o_directory | okl::o_cloexec, 0);
     if (okl::failed(own)) return okl::translate(own);
-    auto* s = static_cast<listing*>(kal_alloc(sizeof(listing), alignof(listing)));
-    if (s == nullptr) { okl::sys(okl::nr_close, own); return kal_err_no_memory; }
-    s->fd = static_cast<int>(own); s->dir = d.h; s->busy = 0; s->doomed = 0;
-    s->used = 0; s->pos = 0;
-    listings_lock(); s->next = g_listings; g_listings = s; listings_unlock();
+    listing* const s = listing_begun(static_cast<int>(own), d.h);
+    if (s == nullptr) return kal_err_no_memory;
     *iter = reinterpret_cast<kal_uintptr>(s);
     if (okl::rights::g_any) okl::rights::note(fd, 'l', "", 0);
     return kal_ok;
@@ -959,34 +1062,80 @@ int kal_fs_list_next(kal_dir d, kal_uintptr* iter,
     if (!okl::is_open_directory(d.h) || iter == nullptr || *iter == 0) return kal_err_invalid;
     auto* s = reinterpret_cast<listing*>(*iter);
     if (!listing_take(s, d.h)) return kal_err_invalid;
-    for (;;) {
-        if (s->pos >= s->used) {
-            const okl_long r = okl::sys(okl::nr_getdents64, s->fd,
-                                        reinterpret_cast<okl_long>(s->buf),
-                                        static_cast<okl_long>(sizeof s->buf));
-            if (okl::interrupted(r)) continue;
-            if (okl::failed(r) || r == 0) {
-                listing_give(s, true);
-                *iter = 0;
-                if (name_len) *name_len = 0;
-                return okl::failed(r) ? okl::translate(r) : kal_ok;
-            }
-            s->used = static_cast<okl_uptr>(r);
-            s->pos  = 0;
-        }
-        auto* e = reinterpret_cast<okl::kdirent64*>(s->buf + s->pos);
-        s->pos += e->reclen;
-        // The two entries that name the directory and its parent are omitted.
-        // They exist to support ascent, which this interface does not offer.
-        if (e->name[0] == '.' && (e->name[1] == '\0'
-            || (e->name[1] == '.' && e->name[2] == '\0'))) continue;
-        put_name(e->name, okl::length(e->name), name_out, name_cap, name_len);
-        if (kind) *kind = e->type == okl::dt_dir ? kal_node_directory
-                        : e->type == okl::dt_reg ? kal_node_file
-                        : e->type == okl::dt_lnk ? kal_node_link : kal_node_other;
-        listing_give(s, false);
-        return kal_ok;
+    okl_long r = 0;
+    const auto* e = s->apart ? nullptr : listing_entry(s, &r);
+    if (s->apart) { listing_give(s, false); return kal_err_invalid; }   // an iterator of the other listing
+    if (e == nullptr) {
+        listing_give(s, true);
+        *iter = 0;
+        if (name_len) *name_len = 0;
+        return okl::failed(r) ? okl::translate(r) : kal_ok;
     }
+    put_name(e->name, okl::length(e->name), name_out, name_cap, name_len);
+    if (kind) *kind = e->type == okl::dt_dir ? kal_node_directory
+                    : e->type == okl::dt_reg ? kal_node_file
+                    : e->type == okl::dt_lnk ? kal_node_link : kal_node_other;
+    listing_give(s, false);
+    return kal_ok;
+}
+
+// WHAT WAS CHANGED, AS THE OVERLAY KEEPS IT (0.28.12, apart.cpp). `changes' in the kept directory has a node for each
+// name that is not the base's any more: a character device 0/0 for one that is gone, a directory marked opaque
+// for one that took another's place, a directory without the mark for one that has something changed beneath it,
+// and anything else for what was written. A program in the result can make none of the marks: the kernel makes no
+// such device for it, and keeps an attribute of that name under another.
+//
+// A MARK THIS DOES NOT KNOW IS NOT GUESSED AT. A directory with the redirection of another, or one whose removals
+// are kept as attributes, is of a kernel arranged otherwise, and the caller is sent to compare.
+int kal_fs_apart_begin(kal_dir kept, const char* at, kal_uintptr len, kal_uintptr* iter) {
+    const okl::directory k(kept.h);
+    if (k < 0 || iter == nullptr || (len != 0 && !okl::acceptable(at, len))) return kal_err_invalid;
+    okl::kstatfs sf{};
+    if (okl::failed(okl::fstatfs(k, &sf)) || !okl::apart::can_keep(static_cast<okl_ulong>(sf.f_type))) return kal_err_not_supported;
+    okl::terminated t(at, len);
+    if (!t.ok) return kal_err_invalid;
+    constexpr okl_long how = okl::o_rdonly | okl::o_directory | okl::o_nofollow | okl::o_cloexec;
+    okl_long here = okl::openat(k, reinterpret_cast<okl_long>("changes"), how);
+    if (okl::failed(here)) return okl::translate(here);
+    // From directory to directory: what was written there is another program's, and leads nowhere.
+    bool anew = false;
+    for (char* part = t.buf; len != 0 && part != nullptr;) {
+        char* rest = part;
+        while (*rest != '\0' && *rest != '/') ++rest;
+        const bool last = *rest == '\0';
+        *rest = '\0';
+        const okl_long next = okl::openat(here, reinterpret_cast<okl_long>(part), how);
+        okl::sys(okl::nr_close, here);
+        if (next == -okl::e_notdir || next == -okl::e_loop) return kal_err_not_found;
+        if (okl::failed(next)) return okl::translate(next);
+        here = next;
+        const mark m = mark_of(here);
+        if (m == mark::unknown) { okl::sys(okl::nr_close, here); return kal_err_not_supported; }
+        anew = anew || m == mark::opaque;
+        part = last ? nullptr : rest + 1;
+    }
+    listing* const s = listing_begun(static_cast<int>(here), kept.h, true, anew);
+    if (s == nullptr) return kal_err_no_memory;
+    *iter = reinterpret_cast<kal_uintptr>(s);
+    return kal_ok;
+}
+
+int kal_fs_apart_next(kal_dir kept, kal_uintptr* iter, char* name_out, kal_uintptr name_cap, kal_uintptr* name_len, int* what) {
+    if (!okl::is_open_directory(kept.h) || iter == nullptr || *iter == 0 || what == nullptr) return kal_err_invalid;
+    auto* s = reinterpret_cast<listing*>(*iter);
+    if (!listing_take(s, kept.h)) return kal_err_invalid;
+    if (!s->apart) { listing_give(s, false); return kal_err_invalid; }
+    okl_long r = 0;
+    const auto* e = listing_entry(s, &r);
+    int outcome = okl::failed(r) ? okl::translate(r) : kal_ok;
+    if (e != nullptr) {
+        outcome = changed_how(s->fd, *e, s->anew, what);
+        put_name(e->name, okl::length(e->name), name_out, name_cap, name_len);
+    }
+    const bool over = e == nullptr || outcome != kal_ok;
+    listing_give(s, over);
+    if (over) { *iter = 0; if (name_len) *name_len = 0; }
+    return outcome;
 }
 
 // The properties of the volume a directory is on.
@@ -1003,20 +1152,6 @@ int kal_fs_list_next(kal_dir d, kal_uintptr* iter,
 // filesystem it mounts, and `renameat' within one directory is atomic by POSIX.
 // Case sensitivity and links are claimed only where the format is known to have
 // them.
-// WHETHER THE KERNEL NAMES A DESCRIPTOR (/proc/self/fd), which a name with
-// every link followed is read from (0.23). Asked once: /proc is mounted for the
-// process or it is not, whatever the volume.
-static bool descriptor_names() {
-    static int known = -1;
-    if (known < 0) {
-        char b[8];
-        known = okl::failed(okl::sys(okl::nr_readlinkat, okl::at_fdcwd,
-                                     reinterpret_cast<okl_long>("/proc/self/cwd"),
-                                     reinterpret_cast<okl_long>(b), static_cast<okl_long>(sizeof b))) ? 0 : 1;
-    }
-    return known == 1;
-}
-
 kal_uintptr kal_fs_props(kal_dir d) {
     const okl::directory fd(d.h);
     if (fd < 0) return 0;
@@ -1029,7 +1164,11 @@ kal_uintptr kal_fs_props(kal_dir d) {
          | (!(rights & okl::rights::read_only) && okl::apart::can_keep(format) ? KAL_FS_PROP_APART : 0u)
          | (okl::apart::is_durable(format) ? KAL_FS_PROP_DURABLE_FLUSH : 0u)
          | ((rights & okl::rights::read_only) ? KAL_FS_PROP_READ_ONLY : 0u)
-         | ((rights & okl::rights::unchanging) ? KAL_FS_PROP_UNCHANGING : 0u);
+         | ((rights & okl::rights::unchanging) ? KAL_FS_PROP_UNCHANGING : 0u)
+         // 0.27.6: what was changed is told of what was kept in it; and what a rename and a handle keep to.
+         | (okl::apart::can_keep(format) ? KAL_FS_PROP_APART_NAMES : 0u)
+         | (okl::carries_access(fd) ? KAL_FS_PROP_RENAME_KEEP_ACCESS : 0u)
+         | ((rights & okl::rights::unled) ? KAL_FS_PROP_NO_RESOLVE : 0u);
 }
 
 // --- exclusion upon a range of a file --------------------------------------
@@ -1205,9 +1344,11 @@ int kal_fs_link_create(kal_dir base, const char* name, kal_uintptr len,
     okl::terminated n(name, len);        if (!n.ok) return kal_err_invalid;
     okl::terminated tgt(target, target_len); if (!tgt.ok) return kal_err_invalid;
     if (refused_write(b)) return kal_err_permission;
-    const okl_long r = okl::sys(okl::nr_symlinkat, reinterpret_cast<okl_long>(tgt.buf),
-                                b, reinterpret_cast<okl_long>(n.buf));
-    if (okl::failed(r)) return okl::translate(r);
+    const okl_u32 rights = okl::rights::of(b);
+    const last_part l(b, rights, n.buf);
+    const okl_long r = okl::failed(l.dir) ? l.dir : okl::sys(okl::nr_symlinkat, reinterpret_cast<okl_long>(tgt.buf),
+                                                             l.dir, reinterpret_cast<okl_long>(l.name));
+    if (okl::failed(r)) return refused(r, rights);
     wrote(b, name, len);
     return kal_ok;
 }
@@ -1226,12 +1367,16 @@ int kal_fs_hard_link(kal_dir from, const char* a, kal_uintptr alen,
     okl::terminated ta(a, alen), tb(b, blen);
     if (!ta.ok || !tb.ok) return kal_err_invalid;
     if (refused_write(t2)) return kal_err_permission;
+    const okl_u32 rf = okl::rights::of(f), rt = okl::rights::of(t2);
+    const last_part la(f, rf, ta.buf), lb(t2, rt, tb.buf);
+    if (okl::failed(la.dir)) return refused(la.dir, rf);
+    if (okl::failed(lb.dir)) return refused(lb.dir, rt);
     okl::kstat st{};
-    const okl_long s = okl::fstatat(f, ta.buf, &st, okl::at_symlink_nofollow);
+    const okl_long s = okl::fstatat(la.dir, la.name, &st, okl::at_symlink_nofollow);
     if (okl::failed(s)) return okl::translate(s);
     if ((st.mode & okl::s_ifmt) == okl::s_ifdir) return kal_err_is_directory;
-    const okl_long r = okl::sys(okl::nr_linkat, f, reinterpret_cast<okl_long>(ta.buf),
-                                t2, reinterpret_cast<okl_long>(tb.buf), 0);
+    const okl_long r = okl::sys(okl::nr_linkat, la.dir, reinterpret_cast<okl_long>(la.name),
+                                lb.dir, reinterpret_cast<okl_long>(lb.name), 0);
     if (okl::failed(r)) return okl::translate(r);
     wrote(t2, b, blen);
     return kal_ok;
@@ -1253,24 +1398,17 @@ kal_intptr kal_fs_resolved_name(kal_dir base, const char* name, kal_uintptr len,
         asked(b, false, name, len);
         return -kal_err_not_found;
     }
-    const okl_long fd = okl::openat( b, reinterpret_cast<okl_long>(t.buf),
-                                 okl::o_path | okl::o_cloexec, 0);
+    const okl_long how = okl::o_path | okl::o_cloexec;
+    const okl_long fd = rights & okl::rights::unled ? okl::openat_unled(b, t.buf, how)
+                                                    : okl::openat(b, reinterpret_cast<okl_long>(t.buf), how, 0);
     if (okl::failed(fd)) {
         if (rights && (fd == -okl::e_noent || fd == -okl::e_notdir)) asked(b, false, name, len);
-        return -okl::translate(fd);
+        return -refused(fd, rights);
     }
     if (rights) asked(b, true, name, len);
-    char link[32] = "/proc/self/fd/";
-    {
-        okl_uptr at = 14;
-        char digits[20]; int n = 0;
-        okl_ulong v = static_cast<okl_ulong>(fd);
-        do { digits[n++] = static_cast<char>('0' + v % 10); v /= 10; } while (v);
-        while (n) link[at++] = digits[--n];
-        link[at] = '\0';
-    }
+    const descriptor_name link(fd);
     char own[2 * okl::max_name + 2];
-    const okl_long r = okl::sys(okl::nr_readlinkat, okl::at_fdcwd, reinterpret_cast<okl_long>(link),
+    const okl_long r = okl::sys(okl::nr_readlinkat, okl::at_fdcwd, reinterpret_cast<okl_long>(link.buf),
                                 reinterpret_cast<okl_long>(own), static_cast<okl_long>(sizeof own));
     okl::sys(okl::nr_close, fd);
     if (okl::failed(r)) return -okl::translate(r);
@@ -1288,10 +1426,13 @@ kal_intptr kal_fs_link_read(kal_dir base, const char* name, kal_uintptr len,
     // The kernel truncates into the buffer it is given and does not report the
     // length the content has, so a caller asking for the length --- a capacity
     // of zero --- is served from a buffer of this implementation's own.
+    const okl_u32 rights = okl::rights::of(b);
+    const last_part l(b, rights, t.buf);
+    if (okl::failed(l.dir)) return -refused(l.dir, rights);
     char own[okl::max_name + 1];
     char* dst = (out != nullptr && cap != 0) ? out : own;
     okl_uptr room = (out != nullptr && cap != 0) ? cap : sizeof own;
-    okl_long r = okl::sys(okl::nr_readlinkat, b, reinterpret_cast<okl_long>(t.buf),
+    okl_long r = okl::sys(okl::nr_readlinkat, l.dir, reinterpret_cast<okl_long>(l.name),
                           reinterpret_cast<okl_long>(dst), static_cast<okl_long>(room));
     if (okl::failed(r)) return -okl::translate(r);
 
@@ -1299,8 +1440,8 @@ kal_intptr kal_fs_link_read(kal_dir base, const char* name, kal_uintptr len,
     // with room of this implementation's own is what turns "at least this" into
     // "this", and it is the only way this kernel offers.
     if (static_cast<okl_uptr>(r) == room && room < sizeof own) {
-        const okl_long full = okl::sys(okl::nr_readlinkat, b,
-                                       reinterpret_cast<okl_long>(t.buf),
+        const okl_long full = okl::sys(okl::nr_readlinkat, l.dir,
+                                       reinterpret_cast<okl_long>(l.name),
                                        reinterpret_cast<okl_long>(own),
                                        static_cast<okl_long>(sizeof own));
         if (!okl::failed(full)) r = full;
@@ -1350,8 +1491,9 @@ int kal_fs_dir_attenuate(kal_dir d, const kal_dir_rights* rights, kal_dir* out) 
     const okl::directory fd(d.h);
     if (fd < 0 || rights == nullptr || out == nullptr) return kal_err_invalid;
     if (rights->self_size < __builtin_offsetof(kal_dir_rights, record)) return kal_err_invalid;
-    constexpr kal_uintptr known = KAL_DIR_READ_ONLY | KAL_DIR_UNCHANGING | KAL_DIR_RECORDED;
+    constexpr kal_uintptr known = KAL_DIR_READ_ONLY | KAL_DIR_UNCHANGING | KAL_DIR_RECORDED | KAL_DIR_NO_RESOLVE;
     if ((rights->flags & ~known) != 0) return kal_err_invalid;
+    if ((rights->flags & KAL_DIR_NO_RESOLVE) != 0 && !walks_unled()) return kal_err_not_supported;
     int record = -1;
     if (rights->flags & KAL_DIR_RECORDED) {
         if (rights->self_size < sizeof(kal_dir_rights)) return kal_err_invalid;
