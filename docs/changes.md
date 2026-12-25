@@ -2,6 +2,22 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.10 adds
+
+A machine's first program gives the render nodes of its graphics cards, `/dev/dri/renderD*`, to the user the
+machine's program runs as (`src/first.cpp`), as it does the console and the control port: in a machine there is
+no device manager that would.
+
+A confined program that shares its starter's terminal finds it at `/dev/console` (`src/view.cpp`): `ttyname`
+and what asks by it (`tty`, `tmux`, `gpg`) had no name for it before.
+
+A machine's first program takes a place at `/` for the root (`src/first.cpp`): the shared tree is what the
+machine's programs find at `/`, with the kernel's file systems, `/dev`, `/run` and `/tmp` moved into it, and what
+the machine gives and the loader at `/run/.first` and `/run/.okrun`. `/run` belongs to the machine's user.
+
+What an administrator prepared (`src/prepare.cpp`) can be taken back: the helper of a start and the rule that
+names it are removed, the rule from the kernel as well.
+
 ## What 0.28.9 adds (openkal 0.27.5)
 
 A program of this system that uses a library written above openkal states so by defining

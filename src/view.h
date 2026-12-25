@@ -76,6 +76,7 @@ inline constexpr okl_uptr kStacks = 192 * 1024;
 inline constexpr char kHelper[] = "/usr/local/libexec/openkal-start";
 [[noreturn]] void help(char** argv, char** envp);   // `argv' is its own
 [[noreturn]] void prepare();                        // installs it, for an administrator (prepare.cpp)
+[[noreturn]] void unprepare();                      // takes back what prepare() installed
 
 // THE LAST STEPS OF A START, WHICH EVERY START TAKES (process.cpp): the unit's process group, the terminal,
 // the caller's end, the signals. `caller' is the caller's number where this image can see it, or 0.

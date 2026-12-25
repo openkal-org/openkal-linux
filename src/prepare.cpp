@@ -85,6 +85,23 @@ bool install(const char* path, okl_long from, const char* text, okl_long mode) {
     return ok && !failed(sys(okl::nr_fchmodat, okl::at_fdcwd, as(beside), mode)) && !failed(okl::renameat(okl::at_fdcwd, beside, okl::at_fdcwd, path));
 }
 
+bool there(const char* path) { return !failed(sys(okl::nr_faccessat, okl::at_fdcwd, as(path), 0, 0)); }
+
+// The security module's own program, told what to do with the rule. `also`: one word more, or none.
+bool parser(const char* what, const char* also) {
+    static constexpr const char* loader[] = { "/usr/sbin/apparmor_parser", "/sbin/apparmor_parser" };
+    const okl_long child = sys(okl::nr_clone, 17 /* SIGCHLD */, 0, 0, 0, 0);
+    if (child == 0) {
+        const char* argv[] = { "apparmor_parser", what, also ? also : kRulePath, also ? kRulePath : nullptr, nullptr };
+        for (const char* l : loader) sys(okl::nr_execve, as(l), as(argv), as(argv + 4));
+        sys(okl::nr_exit_group, 1);
+    }
+    int status = -1;
+    okl_long r;
+    do r = sys(okl::nr_wait4, child, as(&status), 0, 0); while (okl::interrupted(r));
+    return !failed(child) && status == 0;
+}
+
 }  // namespace
 
 [[noreturn]] void okl::view::prepare() {
@@ -97,16 +114,18 @@ bool install(const char* path, okl_long from, const char* text, okl_long mode) {
     sys(nr_mkdirat, at_fdcwd, as("/usr/local/libexec"), 0755);
     if (!install(kHelper, self, nullptr, 0755)) end(1, "openkal: cannot write ", kHelper);
     if (!install(kRulePath, -1, kRule, 0644)) end(1, "openkal: cannot write ", kRulePath);
-    static constexpr const char* loader[] = { "/usr/sbin/apparmor_parser", "/sbin/apparmor_parser" };
-    const okl_long child = sys(nr_clone, 17 /* SIGCHLD */, 0, 0, 0, 0);
-    if (child == 0) {
-        char* argv[] = { const_cast<char*>("apparmor_parser"), const_cast<char*>("-r"), const_cast<char*>("-T"), const_cast<char*>(kRulePath), nullptr };
-        for (const char* l : loader) sys(nr_execve, as(l), as(argv), as(argv + 4));
-        sys(nr_exit_group, 1);
-    }
-    int status = -1;
-    okl_long r;
-    do r = sys(nr_wait4, child, as(&status), 0, 0); while (interrupted(r));
-    if (failed(child) || status != 0) end(1, "openkal: apparmor_parser did not accept ", kRulePath);
+    if (!parser("-r", "-T")) end(1, "openkal: apparmor_parser did not accept ", kRulePath);
     end(0, "openkal: prepared; programs started from now on use ", kHelper);
+}
+
+[[noreturn]] void okl::view::unprepare() {
+    const bool rule = there(kRulePath), helper = there(kHelper);
+    if (!rule && !helper) end(0, "openkal: nothing was prepared here");
+    if (sys(nr_geteuid) != 0) end(77, "openkal: this is an administrator's to do: run it with sudo");
+    // The rule out of the kernel first, by its file. What runs under it goes on as it was started.
+    const bool gone = !rule || parser("-R", nullptr);
+    static constexpr const char* installed[] = { kRulePath, kHelper };
+    for (const char* path : installed)
+        if (there(path) && failed(sys(nr_unlinkat, at_fdcwd, as(path), 0))) end(1, "openkal: cannot remove ", path);
+    end(0, "openkal: what was prepared is taken back", gone ? "" : "; the rule itself goes when the system starts again");
 }

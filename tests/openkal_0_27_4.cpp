@@ -277,7 +277,16 @@ UTest terminal{"a_confined_program_puts_no_input_into_the_terminal_it_shares", [
     sh.flags = confined.bits;
     const outcome o = sh.run("python3 -c 'import fcntl, termios\ntry: fcntl.ioctl(0, termios.TIOCSTI, b\"x\")\nexcept OSError as e: print(e.errno)'");
     expect(o.said == "1\n") << "the request is refused by the filter (EPERM): " << o.said;
+    // It has a name, by which it is opened again.
+    const outcome named = sh.run("tty && echo written > $(tty)");
+    expect(named.said == "/dev/console\n" && named.status == 0) << "the terminal is found by the name it has there: " << named.said;
+    ::fcntl(master, F_SETFL, O_NONBLOCK);
+    char back[64] = {};
+    expect(::read(master, back, sizeof back - 1) > 0 && std::strstr(back, "written") != nullptr) << "what is written to it by that name is on it: " << back;
+    // One that is started at no terminal has none by that name.
     ::close(sh.input);
+    sh.input = -1;
+    expect(sh.run("test -e /dev/console || echo none").said == "none\n");
     ::close(master);
     for (const auto& g : sh.grants) kal::fs::close(g.dir);
 }};

@@ -21,6 +21,10 @@
 // from under itself (pivot_root), as whatever confines a program does. The loader has a directory of its own,
 // since a program shows those it starts what it is made of by its directories.
 //
+// A PLACE AT `/' is the root instead, wherever its line stands: what a Linux has (/proc, /sys, /dev, /run, /tmp) is
+// moved into it, and so that nothing else is made in a root that is somebody's, this program and what the
+// machine gives are then at /run/.okrun and /run/.first.
+//
 // ITS STREAMS. Standard input and output are the machine's control port, /dev/virtio-ports/org.openhal.control,
 // where there is one, and standard error is the console; without the port all three are the console, which is
 // then its controlling terminal.
@@ -54,7 +58,8 @@ constexpr okl_uptr kFileBytes = okl_uptr{1} << 18;
 constexpr char     kFile[] = "/.first/first";
 constexpr char     kPort[] = "org.openhal.control";
 constexpr char     kGroup[] = "/sys/fs/cgroup/first";
-constexpr char     kLoader[] = "/.okrun/okrun";
+constexpr char     kLoader[] = "/.okrun/okrun", kLoaderMoved[] = "/run/.okrun/okrun";
+constexpr char     kSystem[] = "/.system";                                          // where a place at `/' waits to be the root
 
 // --- what is said ----------------------------------------------------------------------------
 
@@ -111,6 +116,15 @@ void need(const char* what, const char* at, const char* kind, okl_long flags, co
     }
 }
 
+// What is mounted at `directory' is the root from now on, over the one there was.
+okl_long become_root(const char* directory) {
+    okl_long r = sys(okl::nr_chdir, as(directory));
+    if (!failed(r)) r = okl::view::mount(".", "/", nullptr, kMoved, nullptr);
+    if (!failed(r)) r = sys(okl::nr_chroot, as("."));
+    if (!failed(r)) r = sys(okl::nr_chdir, as("/"));
+    return r;
+}
+
 // A root that is a mount like any other, holding this program, found now at `self', as the loader.
 void make_root(const char* self) {
     okl_long r = mount_at("root", "/.root", "tmpfs", kNoSetuser | kNoDevices, "mode=755");
@@ -120,10 +134,7 @@ void make_root(const char* self) {
         sys(okl::nr_close, r);
         r = okl::view::mount(self, "/.root/.okrun/okrun", nullptr, kBound, nullptr);
     }
-    if (!failed(r)) r = sys(okl::nr_chdir, as("/.root"));
-    if (!failed(r)) r = okl::view::mount(".", "/", nullptr, kMoved, nullptr);
-    if (!failed(r)) r = sys(okl::nr_chroot, as("."));
-    if (!failed(r)) r = sys(okl::nr_chdir, as("/"));
+    if (!failed(r)) r = become_root("/.root");
     if (failed(r)) {
         line("cannot make a root (error ", number(r), ")");
         power_off();
@@ -189,6 +200,7 @@ struct mounted {
 struct plan {
     mounted*    mounts;
     int         count = 0;
+    const char* loader = kLoader;
     char**      words;          // two places before them are the loader's
     int         word_count = 0;
     okl_u64     run_line = 0;
@@ -239,8 +251,8 @@ const char* take(plan& p, char* at, okl_u64 n) {
     if (char* rest = after(at, "memory")) {
         const char* bytes = field(rest);
         okl_u64 size = 0;
-        if (bytes == nullptr || !digits(bytes, ~okl_u64{0}, size) || size == 0 || *rest != '/')
-            return "is not `memory <bytes> <absolute path>'";
+        if (bytes == nullptr || !digits(bytes, ~okl_u64{0}, size) || size == 0 || *rest != '/' || rest[1] == 0)
+            return "is not `memory <bytes> <absolute path>' beneath the root";
         p.mounts[p.count++] = { n, size, nullptr, rest, false };
         return nullptr;
     }
@@ -319,9 +331,37 @@ plan read_plan() {
     return p;
 }
 
+bool is_root(const mounted& m) { return m.path[1] == 0; }
+
+// The place at `/', where a line names one, is made the root with everything that is mounted by now in it.
+void take_root(plan& p) {
+    const mounted* root = nullptr;
+    for (int i = 0; i < p.count; ++i)
+        if (is_root(p.mounts[i])) root = &p.mounts[i];
+    if (root == nullptr) return;
+    static constexpr const char* moved[][2] = { { "/.okrun/okrun", "/run/.okrun/okrun" }, { "/.first", "/run/.first" }, { "/proc", "/.system/proc" },
+                                                { "/sys", "/.system/sys" }, { "/dev", "/.system/dev" }, { "/tmp", "/.system/tmp" }, { "/run", "/.system/run" } };
+    okl_long r = mount_at(root->tag, kSystem, "virtiofs", kNoSetuser | kNoDevices | (root->read_only ? kReadOnly : 0), nullptr);
+    if (!failed(r)) r = okl::view::make_directories("/run/.okrun");
+    if (!failed(r)) r = okl::openat(okl::at_fdcwd, as(kLoaderMoved), okl::o_creat | okl::o_wronly | okl::o_cloexec, 0755);
+    if (!failed(r)) sys(okl::nr_close, r);
+    for (const auto& m : moved) {
+        if (failed(r)) break;
+        if (&m != &moved[0]) r = okl::view::make_directories(m[1]);
+        if (!failed(r)) r = okl::view::mount(m[0], m[1], nullptr, kMoved, nullptr);
+    }
+    if (!failed(r)) r = become_root(kSystem);
+    if (failed(r)) {
+        line("line ", root->line, ": cannot make the tag `", root->tag, "' the root (error ", number(r), ")");
+        power_off();
+    }
+    p.loader = kLoaderMoved;
+}
+
 void mount_all(const plan& p) {
     for (int i = 0; i < p.count; ++i) {
         const mounted& m = p.mounts[i];
+        if (is_root(m)) continue;
         okl_long r;
         if (m.tag != nullptr) {
             r = mount_at(m.tag, m.path, "virtiofs", kNoSetuser | kNoDevices | (m.read_only ? kReadOnly : 0), nullptr);
@@ -435,6 +475,20 @@ okl_long open_port(okl_u32 uid, okl_u32 gid) {
     return -okl::e_noent;
 }
 
+// What programs draw and compute by without a screen is a node of the machine's graphics card, which is its maker's: here
+// the program's user is whom the machine is for.
+void give_cards(okl_u32 uid, okl_u32 gid) {
+    each_entry("/dev/dri", [&](const char* node) {
+        static constexpr char kNode[] = "renderD";
+        for (okl_uptr i = 0; kNode[i] != 0; ++i)
+            if (node[i] != kNode[i]) return;
+        char path[80];
+        text p(path, sizeof path);
+        p << "/dev/dri/" << node;
+        sys(okl::nr_fchownat, okl::at_fdcwd, as(path), static_cast<okl_long>(uid), static_cast<okl_long>(gid), 0);
+    });
+}
+
 // --- the program -----------------------------------------------------------------------------
 
 // Whether a file is an ok image: by its name's ending, or the mark its identification carries (as the list of
@@ -463,9 +517,9 @@ okl_long start(const plan& p, const okl_long (&stream)[3], okl_long terminal, co
     if (is_image(p.in, program)) {
         // This program is the loader: `okrun -- <image> [words]'.
         words -= 2;
-        words[0] = const_cast<char*>(kLoader);
+        words[0] = const_cast<char*>(p.loader);
         words[1] = const_cast<char*>("--");
-        program = kLoader;
+        program = p.loader;
     }
     int report[2] = { -1, -1 };
     if (const okl_long r = sys(okl::nr_pipe2, as(report), okl::o_cloexec); failed(r)) {
@@ -539,7 +593,10 @@ bool asked(const char* name) {
         line("cannot mount the tree of the tag `first' (error ", number(r), ")");
         power_off();
     }
-    const plan p = read_plan();
+    plan p = read_plan();
+    // What programs leave for each other at /run is that user's: no other is in the machine.
+    sys(okl::nr_fchownat, okl::at_fdcwd, as("/run"), static_cast<okl_long>(p.uid), static_cast<okl_long>(p.gid), 0);
+    take_root(p);
     mount_all(p);
     char own[64], procs[96];
     text o(own, sizeof own);
@@ -549,6 +606,7 @@ bool asked(const char* name) {
     make_group(p.uid, p.gid, own);
     const okl_long console = open_console(p.uid, p.gid);
     const okl_long port = open_port(p.uid, p.gid);
+    give_cards(p.uid, p.gid);
     const okl_long plain = failed(console) ? 2 : console;
     const okl_long stream[3] = { failed(port) ? plain : port, failed(port) ? plain : port, plain };
     const okl_long program = start(p, stream, console, procs);
