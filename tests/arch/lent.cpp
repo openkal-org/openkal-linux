@@ -1,7 +1,7 @@
 // The calls a write in another's process makes (src/lent.cpp), whose numbers and records are each
 // architecture's: a write that nobody reads is reported, and the signal it raises neither ends
-// this program, which has left it at its default, nor is left waiting; one that waits already is
-// the program's. Built and run beside tests/arch/runs.cpp by tools/arch-check.sh.
+// this program, which has it at its default, nor is left waiting; one that waits already is the
+// program's. Built and run beside tests/arch/runs.cpp by tools/arch-check.sh.
 #include <openkal/abort.h>
 #include <openkal/env.h>
 #include <openkal/process.h>
@@ -29,9 +29,9 @@ extern "C" int main(int, char**, char** envp) {
     kal_uintptr given = 0;
     while (envp != nullptr && envp[given] != nullptr) ++given;
     check(kal_env_var_count() == given, "without a C library, the named values are those of the start");
-    okl::k_sigaction act{};
-    okl::sys(okl::nr_rt_sigaction, 13, 0, as(&act), sizeof act.mask);
-    check(act.handler == nullptr, "the signal is at its default");
+    // At its default, whatever this program was started with: one signal ends it.
+    okl::k_sigaction at_its_default{};
+    check(!okl::failed(okl::sys(okl::nr_rt_sigaction, 13, as(&at_its_default), 0, sizeof at_its_default.mask)), "the signal ends this program");
     int fds[2] = { -1, -1 };
     okl::sys(okl::nr_pipe2, as(fds), okl::o_cloexec);
     okl::sys(okl::nr_close, fds[0]);
