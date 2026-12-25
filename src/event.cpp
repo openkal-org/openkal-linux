@@ -26,6 +26,7 @@
 // and completes its operations with kal_err_closed.
 #include "sys.h"
 #include "handle.h"
+#include "lent.h"
 #include "internal.h"
 #include <openkal/event.h>
 #include <openkal/conn.h>
@@ -163,7 +164,7 @@ void perform(queue* q, op& o) {
                 if (r == -okl::e_notsock) {
                     // A pipe or a file: one write a report guarantees room for, then the next report.
                     const kal_uintptr n = want < kPipeBuf ? want : kPipeBuf;
-                    do r = okl::sys(okl::nr_write, o.fd, reinterpret_cast<okl_long>(from), static_cast<okl_long>(n));
+                    do r = okl::put(o.fd, from, n);
                     while (okl::interrupted(r));
                     if (okl::failed(r)) break;
                     o.moved += static_cast<kal_uintptr>(r);

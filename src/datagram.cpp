@@ -48,7 +48,7 @@ int kal_datagram_open(const kal_endpoint* local, kal_datagram* out) {
                                         reinterpret_cast<okl_long>(&ss), len);
             okl::failed(r)) {
             okl::sys(okl::nr_close, fd);
-            return okl::translate(r);
+            return okl::bind_error(r);
         }
     }
 

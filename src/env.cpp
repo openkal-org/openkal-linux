@@ -1,4 +1,5 @@
 #include "sys.h"
+#include "lent.h"
 #include <openkal/env.h>
 
 namespace okl { int resource_preference(); }
@@ -135,7 +136,11 @@ bool recover(char*** argv_out, int* argc_out, char*** envp_out) {
 // error instead of ending, and a shell cannot undo an ignore it was started
 // with. What was found here is recorded, and `kal_process_start' gives a
 // started program the disposition this one was started with (process.cpp).
+//
+// IN ANOTHER'S PROCESS IT IS NOT DONE (0.28.9): how the signal is treated is that
+// program's, and each write sees to its own (lent.cpp).
 [[gnu::constructor(101)]] void quiet_the_signal_openkal_cannot_report() {
+    if (okl::lent()) return;
     using okl::k_sigaction;
     k_sigaction ignore{};
     ignore.handler = reinterpret_cast<void*>(1);  // SIG_IGN
@@ -159,6 +164,13 @@ bool recover(char*** argv_out, int* argc_out, char*** envp_out) {
     if (plausible(argc, argv, envp)) okl::record(argc, argv, envp);
 }
 }  // namespace
+
+// THE VECTOR AS IT IS, IN ANOTHER'S PROCESS (0.28.9): the program changes its named values
+// through its C library, which moves the vector when it grows, and an image it opened
+// afterwards --- or asked of again --- is told what they are then: none, where the library's
+// word is null. A program without a C library has no such word, and a weak name nothing
+// defines has no address to read.
+char** okl::environment() { return lent() && &environ != nullptr ? environ : g_envp; }
 
 extern "C" {
 
@@ -189,7 +201,7 @@ kal_intptr kal_env_arg(kal_uintptr index, char* out, kal_uintptr cap) {
 kal_intptr kal_env_var(const char* name, kal_uintptr name_len,
                        char* out, kal_uintptr cap) {
     if (name == nullptr) return -kal_err_invalid;
-    for (char** e = okl::g_envp; e && *e; ++e) {
+    for (char** e = okl::environment(); e && *e; ++e) {
         const char* entry = *e;
         kal_uintptr i = 0;
         while (i < name_len && entry[i] != '\0' && entry[i] == name[i]) ++i;
@@ -204,16 +216,17 @@ kal_intptr kal_env_var(const char* name, kal_uintptr name_len,
 }
 
 kal_uintptr kal_env_var_count(void) {
-    kal_uintptr n = 0; for (char** e = okl::g_envp; e && *e; ++e) ++n; return n;
+    kal_uintptr n = 0; for (char** e = okl::environment(); e && *e; ++e) ++n; return n;
 }
 
 // The NAME at a position. The value is then obtained by kal_env_var: an
 // operation answering both needs two buffers, two capacities and two lengths,
 // and its second half is kal_env_var written again. The set does not change
-// while the program runs, so an index may be held across the two calls.
+// while the program runs, so an index may be held across the two calls; in
+// another's process it may.
 kal_intptr kal_env_var_at(kal_uintptr index, char* out, kal_uintptr cap) {
     kal_uintptr n = 0;
-    for (char** e = okl::g_envp; e && *e; ++e, ++n) {
+    for (char** e = okl::environment(); e && *e; ++e, ++n) {
         if (n != index) continue;
         const char* entry = *e;
         kal_uintptr i = 0; while (entry[i] != '\0' && entry[i] != '=') ++i;
@@ -267,7 +280,7 @@ int resource_preference() {
     v = 0;
     constexpr char key[] = "KAL_RESOURCES=";
     constexpr okl_uptr key_len = sizeof key - 1;
-    for (char** e = okl::g_envp; e && *e; ++e) {
+    for (char** e = okl::environment(); e && *e; ++e) {
         okl_uptr i = 0;
         while (i < key_len && (*e)[i] == key[i]) ++i;
         if (i != key_len) continue;
@@ -289,9 +302,9 @@ namespace {
 // THE ENVIRONMENT'S OWN POLICY FOR MEMORY, AS THE PREFERENCE ASKS (0.23): a
 // program started for economy has no transparent huge pages, which hold a whole
 // two mebibytes resident for the first byte touched. After `capture', which
-// reads the environment.
+// reads the environment. The process it is applied to is this program's own.
 [[gnu::constructor(102)]] void apply_resource_preference() {
-    if (okl::resource_preference() == 2)
+    if (!okl::lent() && okl::resource_preference() == 2)
         okl::sys(okl::nr_prctl, 41 /* PR_SET_THP_DISABLE */, 1, 0, 0, 0);
 }
 }  // namespace

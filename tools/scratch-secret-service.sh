@@ -14,15 +14,15 @@
 #   bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret
 #   bash tools/scratch-secret-service.sh stop /tmp/okl-secret
 #
-# Needs dbus-daemon and gnome-keyring-daemon (Debian and Ubuntu: dbus-daemon,
-# gnome-keyring).
+# Needs dbus-daemon, dbus-send and gnome-keyring-daemon (Debian and Ubuntu:
+# dbus-daemon, dbus-bin, gnome-keyring).
 set -euo pipefail
 cmd="${1:?usage: scratch-secret-service.sh start|stop DIR}"
 dir="${2:?usage: scratch-secret-service.sh start|stop DIR}"
 
 case "$cmd" in
 start)
-    for tool in dbus-daemon gnome-keyring-daemon; do
+    for tool in dbus-daemon dbus-send gnome-keyring-daemon; do
         command -v "$tool" > /dev/null || { echo "no $tool on PATH" >&2; exit 2; }
     done
     rm -rf "$dir"; mkdir -p "$dir/home" "$dir/data" "$dir/run"; chmod 700 "$dir/run"
@@ -48,6 +48,12 @@ EOF
     echo $! > "$dir/keyring.pid"
     for _ in $(seq 100); do [ -f "$dir/data/keyrings/login.keyring" ] && break; sleep 0.05; done
     [ -f "$dir/data/keyrings/login.keyring" ] || { echo "the keyring did not start (see $dir/keyring.log)" >&2; exit 1; }
+    # The service takes its name on the bus after its keyring is there; a client that asks between the
+    # two finds no store.
+    owned() { DBUS_SESSION_BUS_ADDRESS="$address" dbus-send --session --print-reply --dest=org.freedesktop.DBus \
+        /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets 2> /dev/null | grep -q 'boolean true'; }
+    for _ in $(seq 100); do owned && break; sleep 0.05; done
+    owned || { echo "the keyring offers no secret service (see $dir/keyring.log)" >&2; exit 1; }
     echo "export DBUS_SESSION_BUS_ADDRESS='$address'"
     echo "export OPENKAL_CONFORMANCE_SECRET=1"
     ;;

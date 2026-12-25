@@ -6,7 +6,8 @@
 // kernel's records (a node's kind and size), the thread pointer (a task with its own thread-local
 // storage), the clock, a handler's record and the frame chain (a sample of the program's own stack),
 // the record of a signal's action as the kernel and the translator each write it, a started
-// program and its peak, and published instructions run. The program supplies the C library facilities the compiler calls.
+// program and its peak, the end of the context that keeps a bound one (src/bound.cpp), and published instructions run.
+// The program supplies the C library facilities the compiler calls.
 #include <openkal/version.h>
 #include <openkal/stream.h>
 #include <openkal/fs.h>
@@ -48,6 +49,33 @@ static void check(bool ok, const char* what) { say(ok ? "  ok   " : "  FAIL "); 
 thread_local int tlv = 7;
 static volatile int shared = 0;
 static void task_body(void*) { tlv = 99; shared = tlv + 1; }
+
+// A program that works for a while, bound to this one's life, started by a task that has nothing else to do.
+struct bound_start {
+    const kal_spawn* how;
+    kal_process      child;
+    int              result;
+};
+static void start_bound(void* p) {
+    auto& s = *static_cast<bound_start*>(p);
+    const char* argv[] = { "sh", "-c", "i=0; while [ $i -lt 30000 ]; do i=$((i+1)); done; exit 5" };
+    const kal_uintptr argv_lens[] = { 2, 2, static_cast<kal_uintptr>(okl::length(argv[2])) };
+    kal_spawn how = *s.how;
+    how.flags |= KAL_SPAWN_BOUND_LIFETIME;
+    s.result = kal_process_spawn(&how, "bin/sh", 6, argv, argv_lens, 3, nullptr, nullptr, 0, nullptr, &s.child);
+}
+template<kal_uintptr N>
+static kal_uintptr entries_of(kal_dir base, const char (&name)[N]) {
+    kal_dir d{};
+    kal_uintptr it = 0, len = 0, found = 0;
+    char entry[64];
+    int kind = 0;
+    if (kal_fs_open_dir(base, name, N - 1, &d) != kal_ok) return 0;
+    if (kal_fs_list_begin(d, &it) == kal_ok)
+        while (kal_fs_list_next(d, &it, entry, sizeof entry, &len, &kind) == kal_ok && len != 0) ++found;
+    kal_close(kal_handle{KAL_KIND_DIR, d.h});
+    return found;
+}
 
 // Work the sampler finds on the stack, two frames deep.
 [[gnu::noinline]] static kal_u64 sampled_inner(kal_duration until) {
@@ -161,6 +189,21 @@ extern "C" int main(int, char**, char**) {
               && ((ended.present & KAL_PINFO_MEMORY) == 0 || ended.memory_peak_bytes > 0),
           "an ended program's peak is stated only from a record the kernel wrote");
     kal_close(kal_handle{KAL_KIND_PROCESS, child.h});
+    // One bound to this program's life, started by a task that ends at once: it goes on, and the context that keeps it
+    // gives its stack back and ends when it has ended, as written for each architecture.
+    const kal_uintptr contexts = entries_of(root, "proc/self/task");
+    bound_start bound{ &how, {}, kal_err_io };
+    kal_task starter{};
+    check(kal_task_start(start_bound, &bound, &starter) == kal_ok && kal_task_join(starter) == kal_ok && bound.result == kal_ok
+              && kal_process_wait(bound.child, &status, &terminated) == kal_ok && status == 5 && terminated == 0,
+          "a program bound to this one's life outlives the task that started it");
+    kal_close(kal_handle{KAL_KIND_PROCESS, bound.child.h});
+    bool ended_too = false;
+    for (int i = 0; i < 400 && !ended_too; ++i) {
+        ended_too = entries_of(root, "proc/self/task") <= contexts;
+        if (!ended_too) kal_time_sleep(5u * 1000u * 1000u);
+    }
+    check(ended_too, "and the context that kept it ends with it");
     // Published instructions run.
     void* code = kal_exec_alloc(sizeof answer_code);
     bool ran = false;
@@ -174,21 +217,4 @@ extern "C" int main(int, char**, char**) {
     check(ran, "published instructions run");
     say(failures ? "FAILED\n" : "all held\n");
     return failures;
-}
-
-// What the compiler calls and a C library would supply.
-extern "C" {
-void* memcpy(void* d, const void* s, __SIZE_TYPE__ n) { auto* o = static_cast<char*>(d); auto* i = static_cast<const char*>(s); while (n--) *o++ = *i++; return d; }
-void* memset(void* d, int c, __SIZE_TYPE__ n) { auto* o = static_cast<char*>(d); while (n--) *o++ = static_cast<char>(c); return d; }
-unsigned long long __udivmoddi4(unsigned long long a, unsigned long long b, unsigned long long* rem) {
-    unsigned long long q = 0, r = 0;
-    for (int i = 63; i >= 0; --i) {
-        r = (r << 1) | ((a >> i) & 1u);
-        if (r >= b) { r -= b; q |= 1ull << i; }
-    }
-    if (rem) *rem = r;
-    return q;
-}
-unsigned long long __udivdi3(unsigned long long a, unsigned long long b) { return __udivmoddi4(a, b, nullptr); }
-unsigned long long __umoddi3(unsigned long long a, unsigned long long b) { unsigned long long r; __udivmoddi4(a, b, &r); return r; }
 }
