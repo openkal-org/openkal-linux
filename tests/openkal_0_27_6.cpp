@@ -5,6 +5,9 @@
 //
 // WHO MAY USE A FILE (KAL_RENAME_KEEP_ACCESS) are its mode's nine bits, its group and its list of others.
 //
+// A DIRECTORY THAT IS WATCHED AND REMOVED (clause 7.24, item 7): the kernel tells of it once nobody has it open, and
+// whoever watches it has.
+//
 // WHICH NAMES WERE CHANGED (clause 7.30) by a program that would have its own marks believed.
 #include <algorithm>
 #include <atomic>
@@ -23,6 +26,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 import openkal.types;
+import openkal.event;
 import openkal.fs;
 import openkal.process;
 import openkal.stream;
@@ -195,6 +199,36 @@ UTest the_list_of_others_goes_with_it{"the_list_of_others_goes_with_it", [] {
     ::setxattr((s.at / "new").c_str(), "system.posix_acl_access", &list, sizeof list, 0);
     expect(eq(renamed(in.d, "new", "plain"), kal_ok) && eq(mode_of(s.at / "plain"), 0600u));
     expect(::getxattr((s.at / "plain").c_str(), "system.posix_acl_access", got, sizeof got) < 0 && errno == ENODATA);
+}};
+
+UTest a_watched_directory_that_is_removed_is_told{"a_watched_directory_that_is_removed_is_told", [] {
+    scratch s;
+    for (const char* d : { "in/deep", "in/other" }) fs::create_directories(s.at / d);
+    kal_event q{};
+    expect(fatal(kal_event_open(&q) == kal_ok));
+    const auto told = [&](kal_u64 milliseconds) {
+        kal_completion c = kal::event::blank();
+        return kal_event_wait(q, &c, 1, milliseconds * 1000000) == 1 ? static_cast<long>(c.tag) : -1L;
+    };
+    {
+        const directory in{ s.at / "in" }, deep{ s.at / "in/deep" };
+        expect(eq(kal_event_watch(q, deep.d, 1), kal_ok));
+        fs::remove(s.at / "in/other");
+        expect(eq(told(100), -1L)) << "another name gone beside it is not its own";
+        fs::remove(s.at / "in/deep");
+        expect(eq(told(4000), 1L));
+        // Gone before it is asked about: at once.
+        kal_event_watch(q, deep.d, 2);
+        expect(eq(told(4000), 2L));
+        // The directory above is watched for its own names as well, by the same queue.
+        fs::create_directory(s.at / "in/again");
+        const directory again{ s.at / "in/again" };
+        expect(eq(kal_event_watch(q, in.d, 3), kal_ok) && eq(kal_event_watch(q, again.d, 4), kal_ok) && eq(kal_event_cancel(q, 4), kal_ok));
+        expect(eq(told(1000), 4L)) << "the one that was cancelled";
+        put(s.at / "in/file", "x");
+        expect(eq(told(4000), 3L)) << "the watch of the one above stands without it";
+    }
+    kal::event::close(q);
 }};
 
 UTest marks_of_a_programs_own_are_not_believed{"marks_of_a_programs_own_are_not_believed", [] {

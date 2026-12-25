@@ -13,7 +13,8 @@ openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src
 - **Which names were changed** in a directory whose changes are kept apart (`kal_fs_apart_begin`): what the overlay wrote. A mark
   this implementation does not know is `kal_err_not_supported`.
 - **A directory's names** (`kal_event_watch`): `inotify`, one for a queue. On a volume another computer or program keeps it is
-  refused, since the kernel tells there of this computer's changes alone.
+  refused, since the kernel tells there of this computer's changes alone. That the directory itself was removed is told by the
+  one it is in, where this user may read that one.
 - **A bound upon connecting** (`kal_timeout_conn_open`): `SO_SNDTIMEO`.
 
 Corrected: a program started without grants in a directory that no name leads to, as one whose changes are kept

@@ -57,6 +57,7 @@ struct op {
     kal_uintptr   moved = 0;      // a write's progress: what earlier reports moved
     kal_message*  msg = nullptr;
     int           watched = 0;    // a directory's number in the queue's watch
+    int           above = -1;     // and that of the directory it is in, which tells that it was removed
 };
 
 struct done { kal_u64 tag; kal_intptr result; kal_uintptr word, count; };
@@ -137,14 +138,16 @@ void update(queue* q, int fd, unsigned was) {
 // Whether another operation has the directory of this number: two handles of one directory have one.
 bool watched(queue* q, int number) {
     for (kal_uintptr i = 0; i < q->ops_cap; ++i)
-        if (q->ops[i].used && q->ops[i].kind == op_kind::watch && q->ops[i].watched == number) return true;
+        if (q->ops[i].used && q->ops[i].kind == op_kind::watch && (q->ops[i].watched == number || q->ops[i].above == number)) return true;
     return false;
 }
 
 void drop(queue* q, op& o) {
     if (o.kind == op_kind::watch) {
         o.used = false;
-        if (!watched(q, o.watched)) okl::sys(okl::nr_inotify_rm_watch, q->watch, o.watched);
+        const int had[] = { o.watched, o.above };
+        for (const int number : had)
+            if (number >= 0 && !watched(q, number)) okl::sys(okl::nr_inotify_rm_watch, q->watch, number);
         return;
     }
     const int fd = o.fd;
@@ -230,6 +233,11 @@ void perform(queue* q, op& o) {
     finish(q, tag, result, word, count);
 }
 
+bool removed(int directory) {
+    okl::kstat st{};
+    return !okl::failed(okl::fstat(directory, &st)) && st.nlink == 0;
+}
+
 // WHAT THE WATCH TELLS: a directory's number and what happened in it, which completes the operations upon that
 // directory and is not told on. Where the kernel had no room for more it says so with no number, and every one
 // completes: each caller looks. One about a directory nobody waits for any more is nothing.
@@ -245,7 +253,10 @@ void look(queue* q) {
             at += static_cast<okl_long>(sizeof(told) + t.len);
             for (kal_uintptr i = 0; i < q->ops_cap; ++i) {
                 op& o = q->ops[i];
-                if (!o.used || o.kind != op_kind::watch || (t.number != -1 && o.watched != t.number)) continue;
+                if (!o.used || o.kind != op_kind::watch) continue;
+                // A name gone where the directory is: its own, or another's.
+                const bool its_own = t.number == -1 || t.number == o.watched || (t.number == o.above && removed(o.fd));
+                if (!its_own) continue;
                 const kal_u64 tag = o.tag;
                 drop(q, o);
                 finish(q, tag, 0);
@@ -483,14 +494,28 @@ int kal_event_watch(kal_event qh, kal_dir d, kal_u64 tag) {
         const kal_uintptr had = q->ready_n;
         look(q);
         told = q->ready_n != had;
-        // Made, removed, renamed; written; and the directory itself gone.
+        // Made, removed, renamed; written; and the directory itself gone or moved.
         constexpr okl_long what = 0x100 | 0x200 | 0x40 | 0x80 | 0x2 | 0x8 | 0x400 | 0x800, only_directory = 0x01000000;
         const okl_long r = okl::sys(okl::nr_inotify_add_watch, q->watch, reinterpret_cast<okl_long>(name.buf), what | only_directory);
         if (okl::failed(r)) e = r == -okl::e_nospc ? kal_err_no_space : okl::translate(r);
         else {
             o.watched = static_cast<int>(r);
+            // THAT THE DIRECTORY ITSELF IS REMOVED the kernel tells once nobody has it open, and its handle has. The
+            // directory it is in tells that a name there is gone, beside whatever else is asked of that one; where this
+            // user may not read it, the removal is not told.
+            if (okl::unpack(d.h) >= 0) {
+                char up[40];
+                okl_uptr n = 0;
+                while (name.buf[n]) { up[n] = name.buf[n]; ++n; }
+                up[n] = '/'; up[n + 1] = up[n + 2] = '.'; up[n + 3] = '\0';
+                constexpr okl_long gone = 0x200 /* DELETE */, beside_what_is_asked = 0x20000000 /* MASK_ADD */;
+                const okl_long a = okl::sys(okl::nr_inotify_add_watch, q->watch, reinterpret_cast<okl_long>(up), gone | beside_what_is_asked | only_directory);
+                if (!okl::failed(a) && a != r) o.above = static_cast<int>(a);
+            }
             o.used = true;
             q->ops[slot] = o;
+            // Removed while it was submitted.
+            if (removed(o.fd)) { drop(q, q->ops[slot]); finish(q, tag, 0); told = true; }
         }
     }
     spin_unlock(q->lock);
