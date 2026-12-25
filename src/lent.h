@@ -10,7 +10,7 @@
 // first.
 #pragma once
 #include "handle.h"
-#include <openkal/process.h>
+#include "interface.h"
 
 namespace okl {
 

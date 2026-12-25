@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.11 changes
+
+This implementation is built over openkal 0.27.4 as well as over 0.27.5. A build holds one openkal, and a platform names
+it for every package; 0.28.10 asked for 0.27.5, so a build program that uses this package beside a target of a platform
+that names 0.27.4 held a second openkal, which mcpp up to 2026.12.24.1 refuses. What 0.27.5 added is answered over either
+(`src/interface.h`).
+
 ## What 0.28.10 adds
 
 A machine's first program gives the render nodes of its graphics cards, `/dev/dri/renderD*`, to the user the
