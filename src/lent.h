@@ -4,15 +4,17 @@
 // it before the program begins. A program of this system that opens an image has one that is
 // that program's: how a signal is treated, the directory it works in, its root and its named
 // values are what the program made them, and it changes them when it likes. Such a program
-// defines `openkal_process_lent' (process.h), and whatever is arranged for a process asks
-// here first.
+// defines `openkal_process_lent' (process.h), or what it is composed with does for every
+// program it is put in; one written above openkal says then that its process is its own by
+// `openkal_process_own', which stands over it. Whatever is arranged for a process asks here
+// first.
 #pragma once
 #include "handle.h"
 #include <openkal/process.h>
 
 namespace okl {
 
-inline bool lent() { return openkal_process_lent != 0; }
+inline bool lent() { return openkal_process_lent != 0 && openkal_process_own == 0; }
 
 // The named values: those the program was started with, or, in another's process, those that
 // program has now (env.cpp).

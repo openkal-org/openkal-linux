@@ -364,12 +364,24 @@ void forget(int fd) {
     const int ri = e->root;
     drop_entry(e);
     if (ri >= 0 && --g_roots[ri].refs <= 0) {
-        // The last handle of the tree: what it recorded is written now. The
-        // root itself stays until the program ends, which writes its `e'.
-        flush(g_roots[ri]);
-        g_roots[ri].names.clear();
-        g_roots[ri].listed.clear();
-        if (g_roots[ri].base >= 0) { okl::sys(okl::nr_close, g_roots[ri].base); g_roots[ri].base = -1; }
+        // The last handle of the tree: what it recorded is written now. A root
+        // that keeps a record stays until the program ends, which writes its `e'.
+        root& r = g_roots[ri];
+        flush(r);
+        r.names.clear();
+        r.listed.clear();
+        if (r.base >= 0) { okl::sys(okl::nr_close, r.base); r.base = -1; }
+        // ONE THAT KEEPS NONE HAS NOTHING LEFT TO WRITE, AND ITS PLACE IS GIVEN
+        // BACK. The table has kRoots places for the life of the program, and
+        // every attenuation took one for good: a program that grants the same
+        // three directories to each program it starts was refused its 22nd
+        // start (kal_err_no_memory), every earlier handle long closed.
+        if (r.record < 0) {
+            give_back(r.rprefix, r.rplen + 1);
+            give_back(r.batch, kBatch);
+            r.seen.clear();
+            r = root{};
+        }
     }
 }
 

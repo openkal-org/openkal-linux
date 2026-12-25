@@ -29,7 +29,9 @@ case "$arch" in
              run=("${QEMU_RISCV64:-qemu-riscv64}")
              command -v "${run[0]}" > /dev/null || { echo "no ${run[0]} to run a riscv64 program" >&2; exit 2; } ;;
     x86_64)  target=(--target=x86_64-linux-musl); emulation=elf_x86_64; run=() ;;
-    aarch64) target=(--target=aarch64-linux-musl); emulation=aarch64linux; run=() ;;
+    # The compiler's helpers that choose an atomic instruction by the processor are a library's, and none is linked here.
+    aarch64) target=(--target=aarch64-linux-musl -mno-outline-atomics); emulation=aarch64linux; run=()
+             [ "$(uname -m)" = aarch64 ] || run=("${QEMU_AARCH64:-qemu-aarch64}") ;;
     *)       echo "unknown architecture '$arch'" >&2; exit 2 ;;
 esac
 out="$(mktemp -d)"

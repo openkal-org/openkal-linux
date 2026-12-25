@@ -6,7 +6,8 @@ Newest first, as the README kept them before it was shortened; the README states
 
 A program of this system that uses a library written above openkal states so by defining
 `openkal_process_lent` (openkal 0.27.5, clause 10.2), and the process stays as it arranged it (`src/lent.h`,
-`KAL_PROCESS_PROP_LENT`). A program that states nothing is as before.
+`KAL_PROCESS_PROP_LENT`). A program that states nothing is as before, and so is one that defines `openkal_process_own`:
+the program's own word stands over that of what it is composed with.
 
 - **Signals.** `SIGPIPE` and the faults keep the treatment they have. A write that nobody reads withholds the signal
   from its own context, and takes back the one it raised (`src/lent.cpp`): three calls more for each write.
@@ -18,6 +19,15 @@ A program of this system that uses a library written above openkal states so by 
 
 Whether a lock would be granted is answered without taking it (`KAL_LOCK_ASK`, `KAL_FS_PROP_LOCK_ASK`), by the
 kernel's own question (`F_OFD_GETLK`).
+
+Corrected: a program bound to its starter's life ends with the image that started it and not before
+(`src/bound.cpp`). The kernel binds it to the context that created it, so a program started by a context that then
+ended went with that context. It is now created by a context made for it, a clone of the caller's that ends with the
+program or with the image: 16 KiB and one entry of the kernel's for each. The first context of an image ends with the
+image and needs none.
+
+Corrected: an attenuation gives its place back when the last handle of its tree is released (`src/rights.cpp`). The
+table has 64, and the 65th attenuation in the life of a program was refused with `kal_err_no_memory`.
 
 ## What 0.28.8 corrects
 

@@ -426,9 +426,10 @@ jobs:
           # emits calls to them from ordinary loops, and they compute rather
           # than call, so none of them can re-enter this implementation.
           # __libc_start_main and main are the hand-over, and are undefined here
-          # by construction. openkal_process_lent is what the program states of
-          # its process (clause 10.2), a constant whose default is this package's.
-          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|okl_[a-z_]+|openkal_process_lent|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
+          # by construction. openkal_process_lent and openkal_process_own are what
+          # the program states of its process (clause 10.2), constants whose
+          # defaults are this package's.
+          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|okl_[a-z_]+|openkal_process_(lent|own)|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
 
           # ONE NAME IS PERMITTED ONLY IF IT IS WEAK, AND THE WEAKNESS IS
           # THE WHOLE OF THE PERMISSION.
@@ -498,7 +499,7 @@ jobs:
       - name: Android shares this implementation, and its objects still name no C library
         if: matrix.toolchain == 'llvm@22.1.8'
         run: |
-          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|okl_[a-z_]+|openkal_process_lent|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
+          permitted='^(memcpy|memmove|memset|memcmp|__libc_start_main|main|_GLOBAL_OFFSET_TABLE_|kal_[a-z_]+|okl_[a-z_]+|openkal_process_(lent|own)|__init_array_start|__init_array_end|__preinit_array_start|__preinit_array_end|_ZN3okl.*)$'
           weak_permitted='^environ$'
 
           # TWO NAMES THE NATIVE SET DOES NOT HAVE, AND THEY ARE NOT A C

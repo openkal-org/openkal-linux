@@ -7,3 +7,5 @@
 #include <openkal/process.h>
 
 extern "C" [[gnu::weak]] const int openkal_process_lent = 0;
+// The program's own word, where what it is composed with has defined the other.
+extern "C" [[gnu::weak]] const int openkal_process_own = 0;

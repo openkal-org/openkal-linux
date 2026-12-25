@@ -5,6 +5,7 @@
 #include "apart.h"
 #include "unit.h"
 #include "view.h"
+#include "bound.h"
 #include <openkal/process.h>
 #include <openkal/memory.h>
 #include <openkal/task.h>
@@ -1454,18 +1455,21 @@ int kal_process_spawn(const kal_spawn* how,
     const okl_long stack = okl::mmap( 0, static_cast<okl_long>(kStartStack),
                                     okl::prot_read | okl::prot_write,
                                     okl::map_private | okl::map_anonymous, -1, 0);
-    const okl_long child = okl::failed(stack)
-        ? stack
-        : okl::clone_on_stack(&start_image, reinterpret_cast<char*>(stack) + kStartStack,
-                              0x100 /* CLONE_VM */ | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */,
-                              const_cast<start_plan*>(&plan));
+    constexpr int shared_until_replaced = 0x100 /* CLONE_VM */ | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */;
+    char* const top = reinterpret_cast<char*>(stack) + kStartStack;
+    okl::keeper keeper;   // of a program bound to this one's life (bound.h)
+    const okl_long child = okl::failed(stack) ? stack
+        : bind && !okl::in_the_first_context()
+            ? keeper.start(&start_image, top, shared_until_replaced, const_cast<start_plan*>(&plan))
+            : okl::clone_on_stack(&start_image, top, shared_until_replaced, const_cast<start_plan*>(&plan));
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&caller_mask), 0,
              sizeof caller_mask);
     if (!okl::failed(stack)) okl::sys(okl::nr_munmap, stack, static_cast<okl_long>(kStartStack));
-    if (okl::failed(child)) { report.close_both(); return okl::translate(child); }
+    if (okl::failed(child)) { keeper.keep(0); report.close_both(); return okl::translate(child); }
 
     okl_long program = child;
     const okl_long why = report.heard(program);
+    keeper.keep(why == 0 ? program : 0);
     // The program of a process space of its own is this program's child as well, and
     // the image that made it has ended (view.cpp).
     if (why != 0 || program != child) reap(child);
