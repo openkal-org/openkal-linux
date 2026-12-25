@@ -2768,7 +2768,11 @@ int kal_process_job_resume(kal_job j) {
 // THE NAME THE KERNEL KEEPS is fifteen bytes at most; a longer one is read from the
 // program's file, where that is this user's to see.
 // As many as fit the order a start hands to its image (view.h); each is a descriptor of the started program's.
-kal_uintptr kal_process_max_grants(void) { return okl::view::kMaxGrants; }
+int kal_process_limits(kal_uintptr* grants) {
+    if (grants == nullptr) return kal_err_invalid;
+    *grants = okl::view::kMaxGrants;
+    return kal_ok;
+}
 
 kal_intptr kal_process_name(kal_process p, char* out, kal_uintptr cap) {
     if (p.h == 0) return -kal_err_invalid;
