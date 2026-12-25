@@ -16,6 +16,10 @@ openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src
   refused, since the kernel tells there of this computer's changes alone.
 - **A bound upon connecting** (`kal_timeout_conn_open`): `SO_SNDTIMEO`.
 
+Corrected: a program started without grants in a directory that no name leads to, as one whose changes are kept
+apart, was told that its first directory is called `(unreachable)/`; it is told `.`, as of one that was removed.
+How such a program is given a name is in the [design notes](design.md).
+
 A machine's first program (`src/first.cpp`) takes `disk <name> <path>`, an ext4 on the disk of that name; shows at
 `/etc/resolv.conf` who answers for names, where the kernel was told by `ip=`; and gives its user the nodes of the machine's
 screens, of what is typed, pointed and touched, and of its sound, beside those of its graphics cards.

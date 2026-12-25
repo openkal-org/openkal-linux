@@ -174,11 +174,13 @@ preopen* table(kal_uintptr* count) {
         const okl_long got = okl::sys(okl::nr_getcwd, reinterpret_cast<okl_long>(g_cwd),
                                       static_cast<okl_long>(sizeof g_cwd));
         // getcwd reports the length including the terminator, and reports a
-        // failure when the directory has been removed. A program whose working
-        // directory no longer has a name still has the directory, so the
+        // failure when the directory has been removed. One that no name leads to
+        // from the program's root, as a directory whose changes are kept apart
+        // (apart.cpp), is `(unreachable)' and what follows. A program whose working
+        // directory has no name still has the directory, so the
         // handle is opened either way and only the name falls back.
         okl_uptr cwd_len = 0;
-        if (!okl::failed(got) && got > 1) cwd_len = static_cast<okl_uptr>(got) - 1;
+        if (!okl::failed(got) && got > 1 && g_cwd[0] == '/') cwd_len = static_cast<okl_uptr>(got) - 1;
         else { g_cwd[0] = '.'; g_cwd[1] = '\0'; cwd_len = 1; }
 
         const okl_long fd0 = okl::openat( okl::at_fdcwd,
