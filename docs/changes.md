@@ -21,7 +21,8 @@ Corrected: a program started without grants in a directory that no name leads to
 apart, was told that its first directory is called `(unreachable)/`; it is told `.`, as of one that was removed.
 How such a program is given a name is in the [design notes](design.md).
 
-A machine's first program (`src/first.cpp`) takes `disk <name> <path>`, an ext4 on the disk of that name; shows at
+A machine's first program (`src/first.cpp`) takes `disk <name> <path>`, an ext4 on the disk of that name, which at `/` is the
+program's root and its user's; shows at
 `/etc/resolv.conf` who answers for names, where the kernel was told by `ip=`; and gives its user the nodes of the machine's
 screens, of what is typed, pointed and touched, and of its sound, beside those of its graphics cards.
 

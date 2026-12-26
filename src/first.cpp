@@ -7,7 +7,8 @@
 // in it. A line is a word, a space and what belongs to the word; the last field of a line runs to its end:
 //
 //   place <tag> <ro|rw> <path>    the shared tree of that tag, at <path>
-//   disk <name> <path>            the disk that has that name (at most 20 bytes), which holds an ext4, at <path>
+//   disk <name> <path>            the disk that has that name (at most 20 bytes), which holds an ext4, at <path>; its top is the
+//                                 program's user's
 //   memory <bytes> <path>         an empty directory held in memory, the program's, at <path>
 //   as <uid> <gid>                who the program runs as; 0 0 when not said
 //   in <path>                     the directory it starts in; / when not said
@@ -22,7 +23,7 @@
 // from under itself (pivot_root), as whatever confines a program does. The loader has a directory of its own,
 // since a program shows those it starts what it is made of by its directories.
 //
-// A PLACE AT `/' is the root instead, wherever its line stands: what a Linux has (/proc, /sys, /dev, /run, /tmp) is
+// A PLACE OR A DISK AT `/' is the root instead, wherever its line stands: what a Linux has (/proc, /sys, /dev, /run, /tmp) is
 // moved into it, and so that nothing else is made in a root that is somebody's, this program and what the
 // machine gives are then at /run/.okrun and /run/.first.
 //
@@ -260,7 +261,7 @@ const char* take(plan& p, char* at, okl_u64 n) {
     }
     if (char* rest = after(at, "disk")) {
         const char* name = field(rest);
-        if (name == nullptr || *rest != '/' || rest[1] == 0) return "is not `disk <name> <absolute path>' beneath the root";
+        if (name == nullptr || *rest != '/') return "is not `disk <name> <absolute path>'";
         p.mounts[p.count++] = { mounted::disk, n, 0, name, rest, false };
         return nullptr;
     }
@@ -349,31 +350,6 @@ plan read_plan() {
 
 bool is_root(const mounted& m) { return m.path[1] == 0; }
 
-// The place at `/', where a line names one, is made the root with everything that is mounted by now in it.
-void take_root(plan& p) {
-    const mounted* root = nullptr;
-    for (int i = 0; i < p.count; ++i)
-        if (is_root(p.mounts[i])) root = &p.mounts[i];
-    if (root == nullptr) return;
-    static constexpr const char* moved[][2] = { { "/.okrun/okrun", "/run/.okrun/okrun" }, { "/.first", "/run/.first" }, { "/proc", "/.system/proc" },
-                                                { "/sys", "/.system/sys" }, { "/dev", "/.system/dev" }, { "/tmp", "/.system/tmp" }, { "/run", "/.system/run" } };
-    okl_long r = mount_at(root->tag, kSystem, "virtiofs", kNoSetuser | kNoDevices | (root->read_only ? kReadOnly : 0), nullptr);
-    if (!failed(r)) r = okl::view::make_directories("/run/.okrun");
-    if (!failed(r)) r = okl::openat(okl::at_fdcwd, as(kLoaderMoved), okl::o_creat | okl::o_wronly | okl::o_cloexec, 0755);
-    if (!failed(r)) sys(okl::nr_close, r);
-    for (const auto& m : moved) {
-        if (failed(r)) break;
-        if (&m != &moved[0]) r = okl::view::make_directories(m[1]);
-        if (!failed(r)) r = okl::view::mount(m[0], m[1], nullptr, kMoved, nullptr);
-    }
-    if (!failed(r)) r = become_root(kSystem);
-    if (failed(r)) {
-        line("line ", root->line, ": cannot make the tag `", root->tag, "' the root (error ", number(r), ")");
-        power_off();
-    }
-    p.loader = kLoaderMoved;
-}
-
 // `found' with the name of every entry of a directory of the kernel's.
 template <class Found> void each_entry(const char* directory, Found found) {
     const okl_long fd = okl::openat(okl::at_fdcwd, as(directory), okl::o_rdonly | okl::o_directory | okl::o_cloexec);
@@ -402,7 +378,7 @@ bool attribute(const char* directory, const char* entry, const char* file, char*
 
 // The disk of that name, by what the kernel tells of each: a volume that repairs itself after an end in the middle, and
 // that says what it no longer needs, so that the disk's file gives it back.
-okl_long mount_disk(const mounted& m, const plan& p) {
+okl_long mount_disk(const mounted& m, const char* at, const plan& p) {
     char node[64];
     text t(node, sizeof node);
     t << "/dev/";
@@ -412,9 +388,42 @@ okl_long mount_disk(const mounted& m, const plan& p) {
         if (t.n == stem && attribute("/sys/block", device, "serial", name, sizeof name) && okl::equal(name, m.tag)) t << device;
     });
     if (t.n == stem) return -okl::e_nodev;
-    const okl_long r = mount_at(node, m.path, "ext4", kNoSetuser | kNoDevices, "discard");
-    if (failed(r)) return r;
-    return sys(okl::nr_fchownat, okl::at_fdcwd, as(m.path), static_cast<okl_long>(p.uid), static_cast<okl_long>(p.gid), 0);
+    okl_long r = mount_at(node, at, "ext4", kNoSetuser | kNoDevices, "discard");
+    if (!failed(r)) r = sys(okl::nr_fchownat, okl::at_fdcwd, as(at), static_cast<okl_long>(p.uid), static_cast<okl_long>(p.gid), 0);
+    if (failed(r) || !is_root(m)) return r;
+    // Of a root that is the user's /etc is as well; who answers for names is shown in it, which would make it this program's.
+    char etc[64];
+    text t2(etc, sizeof etc);
+    t2 << at << "/etc";
+    r = sys(okl::nr_mkdirat, okl::at_fdcwd, as(etc), 0755);
+    if (failed(r)) return r == -okl::e_exist ? 0 : r;
+    return sys(okl::nr_fchownat, okl::at_fdcwd, as(etc), static_cast<okl_long>(p.uid), static_cast<okl_long>(p.gid), 0);
+}
+
+// The place or the disk at `/', where a line names one, is made the root with everything that is mounted by now in it.
+void take_root(plan& p) {
+    const mounted* root = nullptr;
+    for (int i = 0; i < p.count; ++i)
+        if (is_root(p.mounts[i])) root = &p.mounts[i];
+    if (root == nullptr) return;
+    static constexpr const char* moved[][2] = { { "/.okrun/okrun", "/run/.okrun/okrun" }, { "/.first", "/run/.first" }, { "/proc", "/.system/proc" },
+                                                { "/sys", "/.system/sys" }, { "/dev", "/.system/dev" }, { "/tmp", "/.system/tmp" }, { "/run", "/.system/run" } };
+    okl_long r = root->kind == mounted::disk ? mount_disk(*root, kSystem, p)
+                                             : mount_at(root->tag, kSystem, "virtiofs", kNoSetuser | kNoDevices | (root->read_only ? kReadOnly : 0), nullptr);
+    if (!failed(r)) r = okl::view::make_directories("/run/.okrun");
+    if (!failed(r)) r = okl::openat(okl::at_fdcwd, as(kLoaderMoved), okl::o_creat | okl::o_wronly | okl::o_cloexec, 0755);
+    if (!failed(r)) sys(okl::nr_close, r);
+    for (const auto& m : moved) {
+        if (failed(r)) break;
+        if (&m != &moved[0]) r = okl::view::make_directories(m[1]);
+        if (!failed(r)) r = okl::view::mount(m[0], m[1], nullptr, kMoved, nullptr);
+    }
+    if (!failed(r)) r = become_root(kSystem);
+    if (failed(r)) {
+        line("line ", root->line, ": cannot make the ", root->kind == mounted::disk ? "disk" : "tag", " `", root->tag, "' the root (error ", number(r), ")");
+        power_off();
+    }
+    p.loader = kLoaderMoved;
 }
 
 okl_long mount_memory(const mounted& m, const plan& p) {
@@ -428,7 +437,7 @@ void mount_all(const plan& p) {
     for (int i = 0; i < p.count; ++i) {
         const mounted& m = p.mounts[i];
         if (is_root(m)) continue;
-        const okl_long r = m.kind == mounted::disk   ? mount_disk(m, p)
+        const okl_long r = m.kind == mounted::disk   ? mount_disk(m, m.path, p)
                          : m.kind == mounted::memory ? mount_memory(m, p)
                          : mount_at(m.tag, m.path, "virtiofs", kNoSetuser | kNoDevices | (m.read_only ? kReadOnly : 0), nullptr);
         if (!failed(r)) continue;
