@@ -49,8 +49,8 @@ kernel copies a tree of files into a new space by name only; one that has change
 the start.
 
 **A list of program formats** belongs to a user namespace from Linux 6.7. Its entries last as long as it
-is mounted, at `/proc/sys/fs/binfmt_misc`. The loader named there is this program, where a note of
-its file (`OPENKAL`, type 7) says that it is a loader.
+is mounted, at `/proc/sys/fs/binfmt_misc`. A machine's first program makes the one of the machine. The
+loader named there is this program, where a note of its file (`OPENKAL`, type 7) says that it is a loader.
 
 **The helper.** Ubuntu since 23.10 lets no ordinary program use a namespace it makes, unless a rule of
 AppArmor names the program. `/usr/local/libexec/openkal-start` is such a program. It has no privilege
@@ -72,6 +72,13 @@ released in less than 1 ms. Such a directory therefore does not claim `KAL_FS_PR
 A directory of what lies below is renamed only by copying it: the kernel records a rename where a privileged
 program mounted the overlay, and answers `EXDEV` elsewhere. `kal_fs_rename` says `kal_err_not_supported`, as
 between two volumes, and a program that opens files by itself meets the same answer as on another volume.
+
+**A program started in one has no name for it, unless its start gives one.** The detached copy is attached
+nowhere, so no name leads to it from a program's root: `getcwd` answers `(unreachable)`, which a C library
+reports as `ENOENT`, and `kal_fs_preopen(0)` as `"."`. Attaching it takes a user and a mount namespace of the
+started program's own, and in these a program that is another person's when it runs (`sudo`, `ping`) is not.
+A start therefore does it where it is asked to: with `KAL_SPAWN_GRANT_NAMES` the directory is found at the name
+of its grant, and that name is what `getcwd` answers.
 
 ## Why it does not use a C library
 

@@ -1,6 +1,8 @@
 #include "sys.h"
 #include "handle.h"
 #include "endpoint.h"
+#include "internal.h"
+#include "interface.h"
 #include <openkal/timeout.h>
 #include <openkal/time.h>
 
@@ -116,6 +118,10 @@ int kal_timeout_accept(kal_listener l, kal_u64 ns, kal_conn* out) {
 
     if (const int rc = await(fd, okl::poll_in, ns); rc != kal_ok) return rc;
     return kal_conn_accept(l, out);   // a stream or a message listener (openkal 0.27)
+}
+
+int kal_timeout_conn_open(kal_uintptr shape, const kal_place* at, kal_u64 ns, kal_conn* out) {
+    return okl_conn_open(shape, at, ns, out);
 }
 
 kal_intptr kal_timeout_recv_from(kal_datagram d, void* buf, kal_uintptr len,

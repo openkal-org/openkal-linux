@@ -838,7 +838,8 @@ namespace {
 
 struct start_plan {
     const kal_spawn*       how;
-    const okl::terminated* name;
+    const char*            program;    // its name in `b'
+    bool                   unled;      // 0.28.12: and none of it is a link (KAL_DIR_NO_RESOLVE)
     const okl_long*        granted;
     int                    b, w;
     okl_long               in, ou, er;
@@ -868,7 +869,9 @@ constexpr okl_uptr kStartStack = 64 * 1024;
 int start_image(void* arg) {
     const start_plan& plan = *static_cast<const start_plan*>(arg);
     const kal_spawn* const how = plan.how;
-    const okl::terminated& p = *plan.name;
+    const char* const program = plan.program;
+    // Beneath a base whose names lead nowhere, the last part leads nowhere either (0.28.12).
+    const okl_long own = plan.unled ? okl::o_nofollow : 0;
     const exec_report& report = *plan.report;
     const vector& args = *plan.args;
     const vector& envs = *plan.envs;
@@ -995,7 +998,7 @@ int start_image(void* arg) {
     // 7.29): the rest of the start is made there (view.cpp).
     if (plan.shown != nullptr) {
         okl::view::order& o = *plan.shown;
-        const okl_long exe = okl::openat(base, reinterpret_cast<okl_long>(p.buf), okl::o_path | okl::o_cloexec);
+        const okl_long exe = okl::openat(base, reinterpret_cast<okl_long>(program), okl::o_path | okl::o_cloexec | own);
         must(exe);
         o.program = static_cast<int>(exe < top ? lift(exe) : exe);
         o.work = static_cast<int>(work);
@@ -1026,7 +1029,7 @@ int start_image(void* arg) {
     // first instruction. A confinement that could not be made is a start that
     // failed, reported as one: a caller that asked for it does not receive a
     // program without it.
-    if (plan.confine) must(confine_to(plan.grant_rights, how->grant_count, static_cast<int>(base), p.buf));
+    if (plan.confine) must(confine_to(plan.grant_rights, how->grant_count, static_cast<int>(base), program));
 
     must(okl::view::settle(last, report.fd[1], plan.mine, *plan.mask));
 
@@ -1121,10 +1124,10 @@ int start_image(void* arg) {
                         reinterpret_cast<okl_long>(args.slots),
                         reinterpret_cast<okl_long>(envs.slots), flags);
     };
-    okl_long why = start(base, p.buf, 0);
+    okl_long why = start(base, program, plan.unled ? okl::at_symlink_nofollow : 0);
     if (why == -okl::e_noent) {
-        okl_long exe = okl::openat( base, reinterpret_cast<okl_long>(p.buf),
-                                okl::o_path | okl::o_cloexec, 0);
+        okl_long exe = okl::openat( base, reinterpret_cast<okl_long>(program),
+                                okl::o_path | okl::o_cloexec | own, 0);
         if (okl::failed(exe)) {
             report.say(exe);
             okl::sys(okl::nr_exit_group, 127);
@@ -1351,7 +1354,12 @@ int kal_process_spawn(const kal_spawn* how,
     // The absolute name, for `execve' where `execveat' cannot be used. Computed
     // always, because the first start that meets ENOSYS learns it in the child.
     char resolved[2 * okl::max_name + 2];
-    const bool named = absolute_under(b, p.buf, path_len, resolved, sizeof resolved);
+    const okl_u32 base_rights = okl::rights::of(b);
+    const bool unled = (base_rights & okl::rights::unled) != 0;
+    // A base whose names lead nowhere is not left by the absolute name of what is beneath it.
+    const bool named = !unled && absolute_under(b, p.buf, path_len, resolved, sizeof resolved);
+    const okl::rights::last_part found(b, base_rights, p.buf);
+    if (okl::failed(found.dir)) return okl::rights::refused(found.dir, base_rights);
     const bool use_name = by_name() && named;
 
     // WHAT EACH GRANT CARRIES, AND THE PREFERENCE (0.23).
@@ -1447,7 +1455,7 @@ int kal_process_spawn(const kal_spawn* how,
     const okl_u32 last = (no_terminal ? okl::view::session : 0u) | (unit && join == 0 && into < 0 ? okl::view::group : 0u)
                        | (bind ? okl::view::bound : 0u) | (no_network ? okl::view::offline : 0u)
                        | (okl::g_pipe_started_ignored || okl::lent() ? 0u : okl::view::pipes);
-    const start_plan plan{ how, &p, granted, b, w, in, ou, er, &args, &envs, &report, resolved,
+    const start_plan plan{ how, found.name, unled, granted, static_cast<int>(found.dir), w, in, ou, er, &args, &envs, &report, resolved,
                            named, use_name, join, mine, &caller_mask,
                            &carry, confine, grant_rights, foreground,
                            okl::sys(okl::nr_getpgid, 0), last, keep ? &forming : nullptr, into,
@@ -2759,6 +2767,13 @@ int kal_process_job_resume(kal_job j) {
 
 // THE NAME THE KERNEL KEEPS is fifteen bytes at most; a longer one is read from the
 // program's file, where that is this user's to see.
+// As many as fit the order a start hands to its image (view.h); each is a descriptor of the started program's.
+int kal_process_limits(kal_uintptr* grants) {
+    if (grants == nullptr) return kal_err_invalid;
+    *grants = okl::view::kMaxGrants;
+    return kal_ok;
+}
+
 kal_intptr kal_process_name(kal_process p, char* out, kal_uintptr cap) {
     if (p.h == 0) return -kal_err_invalid;
     char entry[40], name[256], file[4096];

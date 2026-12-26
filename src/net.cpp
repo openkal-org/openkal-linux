@@ -2,12 +2,11 @@
 #include "handle.h"
 #include "lent.h"
 #include "endpoint.h"
+#include "local.h"
+#include "names.h"
+#include "rights.h"
 #include <openkal/conn.h>
-
-namespace okl {
-kal_uintptr volume_props_of(int fd);   // fs.cpp
-int local_address(int dir, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen);
-}
+#include <openkal/time.h>
 
 // openkal.net upon the kernel's socket calls.
 //
@@ -43,7 +42,7 @@ int report_address(okl_long call, int fd, kal_endpoint* out) {
 
 extern "C" {
 
-int okl_net_connect(const kal_endpoint* to, kal_conn* out) {
+int okl_net_connect(const kal_endpoint* to, okl_u64 ns, kal_conn* out) {
     if (to == nullptr || out == nullptr) return kal_err_invalid;
     const okl_long family = okl::family_of(*to);
     if (family < 0) return kal_err_invalid;
@@ -57,15 +56,9 @@ int okl_net_connect(const kal_endpoint* to, kal_conn* out) {
                                  okl::ipproto_tcp);
     if (okl::failed(fd)) return okl::translate(fd);
 
-    for (;;) {
-        const okl_long r = okl::sys(okl::nr_connect, fd,
-                                    reinterpret_cast<okl_long>(&ss), len);
-        if (okl::interrupted(r)) continue;
-        if (okl::failed(r)) {
-            okl::sys(okl::nr_close, fd);
-            return okl::translate(r);
-        }
-        break;
+    if (const okl_long r = okl::connected(fd, &ss, len, ns); okl::failed(r)) {
+        okl::sys(okl::nr_close, fd);
+        return okl::translate(r);
     }
 
     out->h = okl::pack(static_cast<int>(fd));
@@ -166,6 +159,47 @@ int okl::local_address(int dir, const char* name, kal_uintptr len,
     return kal_ok;
 }
 
+// WHOEVER CONNECTS TO A NAME FOLLOWS A LINK THAT HAS IT. Beneath a handle whose names lead nowhere (KAL_DIR_NO_RESOLVE,
+// 0.28.12) the node is opened for its name alone, and the kernel is given the name of that descriptor.
+okl::listener_at::listener_at(int dir, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen)
+    : e(okl::local_address(dir, name, len, addr, alen)), node_(-1) {
+    const okl_u32 rights = okl::rights::of(dir);
+    if (e != kal_ok || !(rights & okl::rights::unled)) return;
+    const okl::terminated t(name, len);
+    node_ = okl::openat_unled(dir, t.buf, okl::o_path | okl::o_cloexec);
+    if (okl::failed(node_)) { e = okl::rights::refused(node_, rights); return; }
+    const okl::descriptor_name by(node_);
+    const okl_uptr n = okl::length(by.buf);
+    okl::copy(reinterpret_cast<char*>(addr) + 2, by.buf, n + 1);
+    alen = static_cast<okl_long>(2 + n + 1);
+}
+okl::listener_at::~listener_at() { if (node_ >= 0) okl::sys(okl::nr_close, node_); }
+
+// THE KERNEL BOUNDS A CONNECT BY WHAT IT BOUNDS A SEND BY (SO_SNDTIMEO), at a name and at an address alike. What it says at
+// the end is that the peer's queue is full (EAGAIN) or that it is still trying (EINPROGRESS, and EALREADY where the call was
+// interrupted before); the socket is closed by the caller, and with it whatever goes on.
+okl_long okl::connected(okl_long fd, const void* addr, okl_long len, okl_u64 ns) {
+    const okl_u64 began = ns == 0 ? 0 : kal_time_monotonic();
+    const auto bound = [&](okl_u64 left) {
+        const okl_u64 us = (left + 999) / 1000;
+        struct { okl_long sec, usec; } t{ static_cast<okl_long>(us / 1000000), static_cast<okl_long>(us % 1000000) };
+        return okl::sys(okl::nr_setsockopt, fd, 1 /* SOL_SOCKET */, 21 /* SO_SNDTIMEO */, reinterpret_cast<okl_long>(&t), sizeof t);
+    };
+    for (;;) {
+        if (ns != 0) {
+            const okl_u64 spent = kal_time_monotonic() - began;
+            if (spent >= ns) return -e_again;
+            if (const okl_long r = bound(ns - spent); failed(r)) return r;
+        }
+        const okl_long r = okl::sys(okl::nr_connect, fd, reinterpret_cast<okl_long>(addr), len);
+        if (interrupted(r)) continue;
+        if (ns == 0) return r;
+        if (r == -e_again || r == -e_inprogress || r == -e_already) return -e_again;
+        // What is sent upon it later waits as it would have.
+        return failed(r) ? r : bound(0);
+    }
+}
+
 extern "C" {
 
 int okl_net_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_listener* out) {
@@ -189,22 +223,18 @@ int okl_net_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_liste
     return kal_ok;
 }
 
-int okl_net_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out) {
+int okl_net_connect_at(kal_dir base, const char* name, kal_uintptr len, okl_u64 ns, kal_conn* out) {
     if (out == nullptr) return kal_err_invalid;
     unsigned char addr[110] = {};
     okl_long alen = 0;
     const okl::directory dir(base.h);
-    if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
+    const okl::listener_at there(dir, name, len, addr, alen);
+    if (there.e != kal_ok) return there.e;
     const okl_long fd = okl::sys(okl::nr_socket, 1 /* AF_UNIX */, okl::sock_stream | okl::sock_cloexec, 0);
     if (okl::failed(fd)) return okl::translate(fd);
-    for (;;) {
-        const okl_long r = okl::sys(okl::nr_connect, fd, reinterpret_cast<okl_long>(addr), alen);
-        if (okl::interrupted(r)) continue;
-        if (okl::failed(r)) {
-            okl::sys(okl::nr_close, fd);
-            return okl::translate(r);   // nothing listening: no name, or one a listener left behind
-        }
-        break;
+    if (const okl_long r = okl::connected(fd, addr, alen, ns); okl::failed(r)) {
+        okl::sys(okl::nr_close, fd);
+        return okl::translate(r);   // nothing listening: no name, or one a listener left behind
     }
     out->h = okl::pack(static_cast<int>(fd));
     if (out->h == 0) { okl::sys(okl::nr_close, fd); return kal_err_no_memory; }
