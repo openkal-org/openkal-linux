@@ -1085,7 +1085,7 @@ enum : okl_long {
     af_inet = 2, af_inet6 = 10,
     sock_stream = 1, sock_dgram = 2, sock_cloexec = 02000000,
     ipproto_tcp = 6, ipproto_udp = 17,
-    sol_socket = 1, so_reuseaddr = 2,
+    sol_socket = 1, so_reuseaddr = 2, so_broadcast = 6,
 };
 
 struct ksockaddr_in {
