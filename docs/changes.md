@@ -29,6 +29,10 @@ Corrected: a program that manages others holds more at once: 4,096 directories w
 memory, or as a failure of the device where it came by a message. A row that was never used costs nothing
 (`tests/many_are_held_at_once.cpp`).
 
+Corrected: a program may have as many descriptors as its user may, up to 65,536, and not the 1,024 a shell begins it with; what
+it starts is begun with those, since a program that calls `select` knows no number above (`src/env.cpp`). One more than there is
+room for is `kal_err_no_memory`; it was a failure of the device.
+
 A machine's first program (`src/first.cpp`) takes `disk <name> <path>`, an ext4 on the disk of that name, which at `/` is the
 program's root and its user's; shows at
 `/etc/resolv.conf` who answers for names, where the kernel was told by `ip=`; has the kernel run images by it, so that a shell there
