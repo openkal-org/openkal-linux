@@ -1,5 +1,8 @@
 // What a program that manages others holds at once has no bound of its own that is near: more branches of a
 // project than 128, and more units than 256, more than 64 of them limited, each found again by its handle.
+//
+// NOR HAS IT THE BOUND A SHELL BEGINS PROGRAMS WITH (`ulimit -Sn', 1,024 by custom), which openkal has no word for.
+// What it starts is begun with that one all the same: it may be a program that calls `select'.
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -8,6 +11,8 @@
 #include <string>
 #include <vector>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 import openkal.types;
 import openkal.fs;
 import openkal.process;
@@ -63,12 +68,48 @@ int shell(const std::string& line, kal_dir work, kal_uintptr flags, kal_job* uni
     return e;
 }
 
-[[gnu::constructor]] void many_descriptors() {
+// This program begun again with so many descriptors: 0 where it was not bound by that, and what it started was.
+int begun_with(rlim_t most, const char* mode) {
+    const std::vector<std::string> command = child_command(mode);
+    std::vector<char*> argv;
+    for (const auto& a : command) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    const pid_t child = ::fork();
+    if (child == 0) {
+        rlimit r{};
+        ::getrlimit(RLIMIT_NOFILE, &r);
+        r.rlim_cur = most;
+        ::setrlimit(RLIMIT_NOFILE, &r);
+        ::execv("/proc/self/exe", argv.data());
+        ::_exit(126);
+    }
+    int status = -1;
+    ::waitpid(child, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+child holds{"holds", [](std::vector<std::string>) {
+    std::vector<kal_dir> held;
+    for (int i = 0; i < 300; ++i) {
+        kal_dir d{};
+        if (kal_fs_open_dir(root(), "tmp", 3, &d) != kal_ok) return 1;
+        held.push_back(d);
+    }
+    kal_process p{};
+    std::string said;
+    int status = -1;
+    if (shell("ulimit -Sn", root(), 0, nullptr, p, &said) != kal_ok) return 2;
+    kal_process_wait(p, &status, nullptr);
+    return said == "100\n" ? 0 : 3;
+}};
+
+UTest descriptors{"it_holds_more_than_a_shell_begins_it_with_and_what_it_starts_does_not", [] {
     rlimit r{};
     ::getrlimit(RLIMIT_NOFILE, &r);
-    r.rlim_cur = r.rlim_max < 8192 ? r.rlim_max : 8192;
-    ::setrlimit(RLIMIT_NOFILE, &r);
-}
+    if (r.rlim_max < 1000) { skip("this user has fewer descriptors than the test holds"); return; }
+    const int answer = begun_with(100, "holds");
+    expect(answer == 0) << "300 directories are held where 100 descriptors were given: " << answer;
+}};
 
 UTest branches{"more_branches_of_a_project_than_128_are_held_at_once", [] {
     scratch t;

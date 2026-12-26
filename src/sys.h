@@ -605,7 +605,8 @@ inline int translate(okl_long r) {
         case e_badf: case e_inval: case e_fault: case e_nametoolong:
         case e_loop: case e_spipe:                       return 1;  // kal_err_invalid
         case e_again:                                    return 2;  // kal_err_again
-        case e_nomem:                                    return 4;  // kal_err_no_memory
+        // e_mfile, e_nfile: no room for one more descriptor. The device it was for has nothing wrong with it.
+        case e_nomem: case e_mfile: case e_nfile:        return 4;  // kal_err_no_memory
         // A start the kernel refuses for the size of its vectors (E2BIG) is a
         // request that does not fit, as a write that does not fit is: clause 7.6.
         case e_nospc: case e_fbig: case e_dquot:

@@ -1112,7 +1112,7 @@ int start_image(void* arg) {
     // program that needs an interpreter is refused with ENOENT here as well, and
     // goes the way stated above.
     if (use_name) {
-        const okl_long why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
+        const okl_long why = okl::replace(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
                                       reinterpret_cast<okl_long>(args.slots),
                                       reinterpret_cast<okl_long>(envs.slots));
         report.say(why);
@@ -1120,7 +1120,7 @@ int start_image(void* arg) {
         for (;;) { }
     }
     auto start = [&](okl_long at, const char* name, okl_long flags) {
-        return okl::sys(okl::nr_execveat, at, reinterpret_cast<okl_long>(name),
+        return okl::replace(okl::nr_execveat, at, reinterpret_cast<okl_long>(name),
                         reinterpret_cast<okl_long>(args.slots),
                         reinterpret_cast<okl_long>(envs.slots), flags);
     };
@@ -1135,7 +1135,7 @@ int start_image(void* arg) {
         }
         if (exe < top) exe = lift(exe);
         if (named && same_file(exe, resolved))
-            why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
+            why = okl::replace(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
                            reinterpret_cast<okl_long>(args.slots),
                            reinterpret_cast<okl_long>(envs.slots));
         if (why == -okl::e_noent) {
@@ -1144,7 +1144,7 @@ int start_image(void* arg) {
         }
     }
     if (why == -okl::e_nosys && named)
-        why = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
+        why = okl::replace(okl::nr_execve, reinterpret_cast<okl_long>(resolved),
                        reinterpret_cast<okl_long>(args.slots),
                        reinterpret_cast<okl_long>(envs.slots));
     // Reached only when the replacement did not happen, because when it does

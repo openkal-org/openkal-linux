@@ -25,6 +25,7 @@
 // where nothing was granted is told so. It cannot put input into the terminal it
 // shares with its starter (TIOCSTI): its caller would read it as typed.
 #include "view.h"
+#include "lent.h"
 #include "unit.h"
 #include <openkal/process.h>
 
@@ -371,11 +372,11 @@ int become(void* arg) {
     m.must(settle(o.flags, o.report, 0, o.mask));
     stamp(m.envp);
     okl_long why = -okl::e_noent;
-    if (named) why = sys(okl::nr_execve, as(program), as(m.argv), as(m.envp));
-    if (why == -okl::e_noent) why = sys(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
+    if (named) why = okl::replace(okl::nr_execve, as(program), as(m.argv), as(m.envp));
+    if (why == -okl::e_noent) why = okl::replace(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
     if (why == -okl::e_noent) {   // a script, whose interpreter opens it by the descriptor (process.cpp)
         sys(okl::nr_fcntl, o.program, okl::f_setfd, 0);
-        why = sys(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
+        why = okl::replace(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
     }
     m.stop(why);
 }
@@ -402,7 +403,7 @@ trial attempt() {
 int attempt_and_end(void* by_the_helper) {
     if (by_the_helper != nullptr) {
         char* argv[] = { const_cast<char*>("openkal-start"), const_cast<char*>("probe"), nullptr };
-        sys(okl::nr_execve, as(kHelper), as(argv), as(argv + 2));
+        okl::replace(okl::nr_execve, as(kHelper), as(argv), as(argv + 2));
         sys(okl::nr_exit_group, no_mount);
     }
     sys(okl::nr_exit_group, attempt());
@@ -658,7 +659,7 @@ okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long in
     // Two places before the program's vector are its builder's (process.cpp, `vector').
     argv[-2] = const_cast<char*>("openkal-start");
     argv[-1] = number;
-    fail(o.report, refused(sys(nr_execve, as(kHelper), as(argv - 2), as(envp))));
+    fail(o.report, refused(okl::replace(nr_execve, as(kHelper), as(argv - 2), as(envp))));
 }
 
 [[noreturn]] void help(char** argv, char** envp) {
