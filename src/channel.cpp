@@ -31,11 +31,11 @@
 #include "apart.h"
 #include "unit.h"
 #include "internal.h"
+#include "local.h"
 #include <openkal/conn.h>
 #include <openkal/types.h>
 
 namespace okl {
-int local_address(int dir, const char* name, kal_uintptr len, unsigned char (&addr)[110], okl_long& alen);   // net.cpp
 }
 
 namespace {
@@ -326,22 +326,18 @@ int okl_channel_accept(kal_listener l, kal_conn* out) {
     }
 }
 
-int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, kal_conn* out) {
+int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okl_u64 ns, kal_conn* out) {
     if (out == nullptr) return kal_err_invalid;
     unsigned char addr[110] = {};
     okl_long alen = 0;
     const okl::directory dir(base.h);
-    if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
+    const okl::listener_at there(dir, name, len, addr, alen);
+    if (there.e != kal_ok) return there.e;
     const okl_long fd = okl::sys(okl::nr_socket, af_unix, sock_seqpacket | sock_cloexec, 0);
     if (okl::failed(fd)) return okl::translate(fd);
-    for (;;) {
-        const okl_long r = okl::sys(okl::nr_connect, fd, reinterpret_cast<okl_long>(addr), alen);
-        if (okl::interrupted(r)) continue;
-        if (okl::failed(r)) {
-            okl::sys(okl::nr_close, fd);
-            return okl::translate(r);   // nothing listening: no name, or one a listener left behind
-        }
-        break;
+    if (const okl_long r = okl::connected(fd, addr, alen, ns); okl::failed(r)) {
+        okl::sys(okl::nr_close, fd);
+        return okl::translate(r);   // nothing listening: no name, or one a listener left behind
     }
     out->h = okl::pack(static_cast<int>(fd));
     return kal_ok;

@@ -25,6 +25,7 @@
 // where nothing was granted is told so. It cannot put input into the terminal it
 // shares with its starter (TIOCSTI): its caller would read it as typed.
 #include "view.h"
+#include "lent.h"
 #include "unit.h"
 #include <openkal/process.h>
 
@@ -139,37 +140,6 @@ void release_memory() {
 }
 
 // --- the parts of a view ---------------------------------------------------------------------
-
-// THE LIST OF PROGRAM FORMATS IS A NAMESPACE'S OWN FROM LINUX 6.7: an entry is made in
-// this one's alone. An image is known by its name's ending or by the mark an
-// identification carries (clause 12). The loader's file is opened as the entry is
-// made (`F'), so it is run by programs that cannot reach its name. The entries last
-// as long as the list is mounted, which is where every program looks for it; it is
-// read-only there. The descriptor is the list's.
-constexpr char kFormats[] = "/proc/sys/fs/binfmt_misc";
-okl_long register_images(const char* loader) {
-    const okl_long kind = sys(okl::nr_fsopen, as("binfmt_misc"), 1 /* CLOEXEC */);
-    if (failed(kind)) return refused(kind);
-    okl_long r = sys(okl::nr_fsconfig, kind, 6 /* CREATE */, 0, 0, 0);
-    const okl_long list = failed(r) ? r : sys(okl::nr_fsmount, kind, 1 /* CLOEXEC */, 0);
-    sys(okl::nr_close, kind);
-    if (failed(list)) return refused(list);
-    static constexpr const char* entry[] = {
-        "\1openkal-oke\1E\1\1oke\1\1", "\1openkal-okb\1E\1\1okb\1\1",
-        "\1openkal\1M\0010\1\\x7fELF\\x00\\x00\\x00\\x00\\x00OPENKAL\1\\xff\\xff\\xff\\xff\\x00\\x00\\x00\\x00\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\1",
-    };
-    r = 0;
-    for (const char* e : entry) {
-        char line[1024];
-        text l(line, sizeof line);
-        l << e << loader << "\1F";
-        if (r == 0) r = l.ok ? okl::write_text(list, "register", line) : -okl::e_opnotsupp;
-    }
-    if (r == 0) r = read_only(list, "", okl::at_empty_path);
-    if (r == 0) return list;
-    sys(okl::nr_close, list);
-    return refused(r);
-}
 
 // What one start carries through its images.
 struct making {
@@ -402,11 +372,11 @@ int become(void* arg) {
     m.must(settle(o.flags, o.report, 0, o.mask));
     stamp(m.envp);
     okl_long why = -okl::e_noent;
-    if (named) why = sys(okl::nr_execve, as(program), as(m.argv), as(m.envp));
-    if (why == -okl::e_noent) why = sys(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
+    if (named) why = okl::replace(okl::nr_execve, as(program), as(m.argv), as(m.envp));
+    if (why == -okl::e_noent) why = okl::replace(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
     if (why == -okl::e_noent) {   // a script, whose interpreter opens it by the descriptor (process.cpp)
         sys(okl::nr_fcntl, o.program, okl::f_setfd, 0);
-        why = sys(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
+        why = okl::replace(okl::nr_execveat, o.program, as(""), as(m.argv), as(m.envp), okl::at_empty_path);
     }
     m.stop(why);
 }
@@ -433,7 +403,7 @@ trial attempt() {
 int attempt_and_end(void* by_the_helper) {
     if (by_the_helper != nullptr) {
         char* argv[] = { const_cast<char*>("openkal-start"), const_cast<char*>("probe"), nullptr };
-        sys(okl::nr_execve, as(kHelper), as(argv), as(argv + 2));
+        okl::replace(okl::nr_execve, as(kHelper), as(argv), as(argv + 2));
         sys(okl::nr_exit_group, no_mount);
     }
     sys(okl::nr_exit_group, attempt());
@@ -487,6 +457,36 @@ way chosen() {
 }  // namespace
 
 namespace okl::view {
+
+// THE LIST OF PROGRAM FORMATS IS A NAMESPACE'S OWN FROM LINUX 6.7: an entry is made in
+// this one's alone. An image is known by its name's ending or by the mark an
+// identification carries (clause 12). The loader's file is opened as the entry is
+// made (`F'), so it is run by programs that cannot reach its name. The entries last
+// as long as the list is mounted, which is where every program looks for it; it is
+// read-only there. The descriptor is the list's.
+okl_long register_images(const char* loader) {
+    const okl_long kind = sys(okl::nr_fsopen, as("binfmt_misc"), 1 /* CLOEXEC */);
+    if (failed(kind)) return refused(kind);
+    okl_long r = sys(okl::nr_fsconfig, kind, 6 /* CREATE */, 0, 0, 0);
+    const okl_long list = failed(r) ? r : sys(okl::nr_fsmount, kind, 1 /* CLOEXEC */, 0);
+    sys(okl::nr_close, kind);
+    if (failed(list)) return refused(list);
+    static constexpr const char* entry[] = {
+        "\1openkal-oke\1E\1\1oke\1\1", "\1openkal-okb\1E\1\1okb\1\1",
+        "\1openkal\1M\0010\1\\x7fELF\\x00\\x00\\x00\\x00\\x00OPENKAL\1\\xff\\xff\\xff\\xff\\x00\\x00\\x00\\x00\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\1",
+    };
+    r = 0;
+    for (const char* e : entry) {
+        char line[1024];
+        text l(line, sizeof line);
+        l << e << loader << "\1F";
+        if (r == 0) r = l.ok ? okl::write_text(list, "register", line) : -okl::e_opnotsupp;
+    }
+    if (r == 0) r = read_only(list, "", okl::at_empty_path);
+    if (r == 0) return list;
+    sys(okl::nr_close, list);
+    return refused(r);
+}
 
 // A network of one's own has a loopback that is down.
 okl_long raise_loopback() {
@@ -659,7 +659,7 @@ okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long in
     // Two places before the program's vector are its builder's (process.cpp, `vector').
     argv[-2] = const_cast<char*>("openkal-start");
     argv[-1] = number;
-    fail(o.report, refused(sys(nr_execve, as(kHelper), as(argv - 2), as(envp))));
+    fail(o.report, refused(okl::replace(nr_execve, as(kHelper), as(argv - 2), as(envp))));
 }
 
 [[noreturn]] void help(char** argv, char** envp) {

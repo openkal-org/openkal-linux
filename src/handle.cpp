@@ -18,7 +18,7 @@ void kal_close(kal_handle h) {
     // (clause 7.24, item 1), and the descriptor leaves the queue's set while it is still this one.
     switch (h.kind) {
         case KAL_KIND_STREAM_OWNED: okl::event_forget(static_cast<int>(h.h), 0); break;
-        case KAL_KIND_FILE: case KAL_KIND_CONN: case KAL_KIND_LISTENER:
+        case KAL_KIND_FILE: case KAL_KIND_CONN: case KAL_KIND_LISTENER: case KAL_KIND_DIR:
             if (const int fd = okl::unpack(h.h); fd >= 0) okl::event_forget(fd, 0);
             break;
         case KAL_KIND_PROCESS: okl::event_forget(-1, h.h); break;

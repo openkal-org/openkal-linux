@@ -22,6 +22,39 @@ char** g_envp = nullptr;
 bool   g_pipe_started_ignored = false;
 okl_ulong* g_auxv = nullptr;
 
+// HOW MANY DESCRIPTORS A PROGRAM MAY HAVE IS NO CONDITION OF THE INTERFACE, so what bounds it is what the system
+// lets this user have and not what a program is begun with: 1,024 by custom, for the sake of programs that call
+// `select', which knows no number above. One that manages others met it at 240 directories whose changes are kept
+// apart, and heard of a failure of the device. A program started from here is begun with what this one was, for it
+// may be one of those (`replace'). `kMaxDescriptor' is as far as a handle goes.
+namespace {
+struct bound { okl_u64 now, most; };
+okl_u64 g_begun_with = 0;      // 0: it was left as it is
+
+bool set_bound(okl_u64 now, bound* found) {
+    bound b{};
+    if (failed(sys(nr_prlimit64, 0, rlimit_nofile, 0, reinterpret_cast<okl_long>(&b)))) return false;
+    if (found != nullptr) *found = b;
+    const bound to{ now < b.most ? now : b.most, b.most };
+    return !failed(sys(nr_prlimit64, 0, rlimit_nofile, reinterpret_cast<okl_long>(&to), 0));
+}
+}  // namespace
+
+void take_descriptors() {
+    bound b{};
+    if (lent() || failed(sys(nr_prlimit64, 0, rlimit_nofile, 0, reinterpret_cast<okl_long>(&b)))) return;
+    const okl_u64 enough = b.most < static_cast<okl_u64>(kMaxDescriptor) ? b.most : static_cast<okl_u64>(kMaxDescriptor);
+    if (b.now < enough && set_bound(enough, nullptr)) g_begun_with = b.now;
+}
+
+okl_long replace(okl_long number, okl_long a, okl_long b, okl_long c, okl_long d, okl_long e) {
+    bound had{};
+    const bool lowered = g_begun_with != 0 && set_bound(g_begun_with, &had);
+    const okl_long why = sys(number, a, b, c, d, e);
+    if (lowered) set_bound(had.now, nullptr);    // it goes on here: what it still opens may have a number above
+    return why;
+}
+
 void record(int argc, char** argv, char** envp) {
     g_argc = argc; g_argv = argv; g_envp = envp;
     if (envp) {
@@ -150,6 +183,8 @@ bool recover(char*** argv_out, int* argc_out, char*** envp_out) {
                               reinterpret_cast<okl_long>(&found), sizeof ignore.mask)))
         okl::g_pipe_started_ignored = found.handler == reinterpret_cast<void*>(1);
 }
+
+[[gnu::constructor(101)]] void take_the_descriptors() { okl::take_descriptors(); }
 
 // THE PUBLISHED HANDLE FIRST, THE REGISTERS ONLY WHERE THERE IS NONE. The
 // check above tells a shifted vector from a real one, not every set of

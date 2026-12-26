@@ -2,6 +2,43 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.12 adds
+
+openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src/interface.h`):
+
+- **Names that lead nowhere** (`KAL_DIR_NO_RESOLVE`): `openat2` with `RESOLVE_NO_SYMLINKS` (Linux 5.6), for an operation the
+  kernel has no such form of upon the directory above the last part. A pipe, a socket or a device is not opened.
+- **Who may use a file that replaces another** (`KAL_RENAME_KEEP_ACCESS`, `src/rename.cpp`): its owner and group, the nine
+  bits of its mode, and its list of others (`system.posix_acl_access`).
+- **Whether a node may be written** (`kal_fs_set_writable_at`): the owner's bit of its mode, and all three of a directory's;
+  nobody's where it may not be.
+- **Which names were changed** in a directory whose changes are kept apart (`kal_fs_apart_begin`): what the overlay wrote. A
+  directory that was made is told by its lacking the note of where it comes from (`user.overlay.origin`), since not every
+  kernel marks one as opaque. A mark this implementation does not know is `kal_err_not_supported`.
+- **A directory's names** (`kal_event_watch`): `inotify`, one for a queue. On a volume another computer or program keeps it is
+  refused, since the kernel tells there of this computer's changes alone. That the directory itself was removed is told by the
+  one it is in, where this user may read that one.
+- **A bound upon connecting** (`kal_timeout_conn_open`): `SO_SNDTIMEO`.
+
+Corrected: a program started without grants in a directory that no name leads to, as one whose changes are kept
+apart, was told that its first directory is called `(unreachable)/`; it is told `.`, as of one that was removed.
+How such a program is given a name is in the [design notes](design.md).
+
+Corrected: a program that manages others holds more at once: 4,096 directories whose changes are kept apart (128 before),
+4,096 kept units (256), and 4,096 units with a limit or a question about their use (64). One more was refused as a lack of
+memory, or as a failure of the device where it came by a message. A row that was never used costs nothing
+(`tests/many_are_held_at_once.cpp`).
+
+Corrected: a program may have as many descriptors as its user may, up to 65,536, and not the 1,024 a shell begins it with; what
+it starts is begun with those, since a program that calls `select` knows no number above (`src/env.cpp`). One more than there is
+room for is `kal_err_no_memory`; it was a failure of the device.
+
+A machine's first program (`src/first.cpp`) takes `disk <name> <path>`, an ext4 on the disk of that name, which at `/` is the
+program's root and its user's; shows at
+`/etc/resolv.conf` who answers for names, where the kernel was told by `ip=`; has the kernel run images by it, so that a shell there
+starts one as any program; and gives its user the nodes of the machine's
+screens, of what is typed, pointed and touched, and of its sound, beside those of its graphics cards.
+
 ## What 0.28.11 changes
 
 This implementation is built over openkal 0.27.4 as well as over 0.27.5. A build holds one openkal, and a platform names

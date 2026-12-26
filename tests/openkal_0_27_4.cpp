@@ -18,6 +18,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -200,6 +201,47 @@ UTest names{"a_shell_works_on_a_branch_at_the_projects_own_path", [] {
     expect(waiting.terminated == 1 && waiting.status == SIGTERM) << "it ends by the request to end";
     kal::process::close(p);
     kal::process::close_pipe(mine);
+    kal::fs::close(base);
+    kal::fs::close(kept);
+}};
+
+// What the first directory of this program is called, for one that is started in it.
+child first_name{"first-name", [](std::vector<std::string>) {
+    kal_dir d{};
+    char n[256];
+    kal_uintptr len = 0;
+    if (kal_fs_preopen(0, &d, n, sizeof n, &len) != kal_ok) return 1;
+    std::printf("%.*s\n", static_cast<int>(len), n);
+    return 0;
+}};
+
+// THE MOUNT BEHIND SUCH A HANDLE IS ATTACHED NOWHERE, so no name leads to it from a program's root, and the
+// kernel has none to answer (`getcwd'). A start that asks for its grants at their names gives it one.
+UTest unnamed{"a_program_started_in_a_branch_has_a_name_for_it_where_its_start_gives_one", [] {
+    scratch t;
+    fs::create_directories(t.at / "project");
+    fs::create_directories(t.at / "kept");
+    put(t.at / "project" / "a.txt", "base\n");
+    const kal_dir base = open_dir(t.at / "project"), kept = open_dir(t.at / "kept");
+    kal_dir branch{};
+    if (kal_fs_dir_apart(base, kept, &branch) != kal_ok) { skip("no changes are kept apart here"); return; }
+    fs::copy_file("/proc/self/exe", t.at / "self");
+    std::string self = (t.at / "self").string();
+    for (const std::string& a : child_command("first-name") | std::views::drop(1)) self += " '" + a + "'";
+
+    shell sh;
+    sh.work = branch;
+    const outcome without = sh.run("cat a.txt; /bin/pwd 2> /dev/null || echo no name; " + self);
+    expect(without.spawned == kal_ok && without.said.ends_with("base\nno name\n.\n"))
+        << "it reads the files, has no name for the directory, and is told none that leads nowhere: " << without.said;
+    if (kal::process::has(kal::process::grant_names)) {
+        sh.grants = { { branch, t.at / "project" } };
+        sh.flags = kal::process::grant_names_flag.bits;
+        const outcome with = sh.run("/bin/pwd; " + self);
+        const std::string at = (t.at / "project").string() + "\n";
+        expect(with.spawned == kal_ok && with.said == at + at) << "at the name it is granted by, that is its name: " << with.said;
+    }
+    kal::fs::close(branch);
     kal::fs::close(base);
     kal::fs::close(kept);
 }};
