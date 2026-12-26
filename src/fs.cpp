@@ -974,12 +974,10 @@ int kal_fs_set_modified_at(kal_dir base, const char* name, kal_uintptr len,
     return kal_ok;
 }
 
-// Whether a node may be started, version 0.13. This kernel stores the property
-// as three bits, one per class of caller; the interface states one property,
-// so a class that may read the node may start it, and clearing clears all
-// three. Nothing else about the mode changes.
-int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len,
-                             int executable) {
+// What a volume records of a NAME's node as bits of its mode: `next' tells the mode from the node's kind and the mode it
+// has, or the refusal, negated. Nothing else about the node changes. Resolves, as the enquiry does, so the node changed
+// is the node read.
+static int record_mode(kal_dir base, const char* name, kal_uintptr len, bool on, int (*next)(int kind, int mode, bool on)) {
     const okl::directory b(base.h);
     if (b < 0 || !okl::acceptable(name, len)) return kal_err_invalid;
     okl::terminated t(name, len); if (!t.ok) return kal_err_invalid;
@@ -991,20 +989,34 @@ int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len,
     const marked_node n(b, rights, t.buf);
     okl_long r = n.why != 0 ? n.why : okl::fstatat(n.dir, n.name, &st, 0);
     if (okl::failed(r)) return refused(r, rights);
-    const int k = kind_of(st.mode);
-    if (k == kal_node_directory) return kal_err_is_directory;
-    if (k != kal_node_file) return kal_err_invalid;
-
-    const unsigned mode = static_cast<unsigned>(st.mode) & 07777u;
-    const unsigned next = executable != 0 ? (mode | ((mode & 0444u) >> 2))
-                                          : (mode & ~0111u);
-    if (next == mode) return kal_ok;
-    // Resolves, as the enquiry above did, so the node changed is the node read.
-    r = okl::sys(okl::nr_fchmodat, n.dir, reinterpret_cast<okl_long>(n.name),
-                 static_cast<okl_long>(next));
+    const int mode = static_cast<int>(st.mode & 07777u);
+    const int to = next(kind_of(st.mode), mode, on);
+    if (to < 0) return -to;
+    if (to == mode) return kal_ok;
+    r = okl::sys(okl::nr_fchmodat, n.dir, reinterpret_cast<okl_long>(n.name), static_cast<okl_long>(to));
     if (okl::failed(r)) return okl::translate(r);
     wrote(b, name, len);
     return kal_ok;
+}
+
+// Whether a node may be started, version 0.13. This kernel stores the property
+// as three bits, one per class of caller; the interface states one property,
+// so a class that may read the node may start it, and clearing clears all
+// three.
+int kal_fs_set_executable_at(kal_dir base, const char* name, kal_uintptr len, int executable) {
+    return record_mode(base, name, len, executable != 0, [](int kind, int mode, bool on) {
+        if (kind != kal_node_file) return kind == kal_node_directory ? -kal_err_is_directory : -kal_err_invalid;
+        return on ? mode | ((mode & 0444) >> 2) : mode & ~0111;
+    });
+}
+
+// Whether it may be written, version 0.27.6: by its owner, or by nobody. The owner of a directory looks into it as
+// well, for a name is removed by whoever may write the directory and find names in it, and is found by listing it.
+int kal_fs_set_writable_at(kal_dir base, const char* name, kal_uintptr len, int writable) {
+    return record_mode(base, name, len, writable != 0, [](int kind, int mode, bool on) {
+        if (kind != kal_node_file && kind != kal_node_directory) return -kal_err_invalid;
+        return on ? mode | (kind == kal_node_directory ? 0700 : 0200) : mode & ~0222;
+    });
 }
 
 int kal_fs_mkdir(kal_dir base, const char* name, kal_uintptr len) {
@@ -1174,6 +1186,7 @@ kal_uintptr kal_fs_props(kal_dir d) {
          // 0.27.6: what was changed is told of what was kept in it; and what a rename and a handle keep to.
          | (okl::apart::can_keep(format) ? KAL_FS_PROP_APART_NAMES : 0u)
          | (okl::carries_access(fd) ? KAL_FS_PROP_RENAME_KEEP_ACCESS : 0u)
+         | ((volume_props(fd) & KAL_FS_PROP_EXECUTABLE) && format != okl::fs_squashfs && format != okl::fs_erofs ? KAL_FS_PROP_WRITABLE : 0u)
          | ((rights & okl::rights::unled) ? KAL_FS_PROP_NO_RESOLVE : 0u);
 }
 

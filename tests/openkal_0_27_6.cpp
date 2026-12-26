@@ -5,6 +5,8 @@
 //
 // WHO MAY USE A FILE (KAL_RENAME_KEEP_ACCESS) are its mode's nine bits, its group and its list of others.
 //
+// WHETHER A NODE MAY BE WRITTEN (clause 7.11) is its owner's bit of the mode, and all three of a directory's.
+//
 // A DIRECTORY THAT IS WATCHED AND REMOVED (clause 7.24, item 7): the kernel tells of it once nobody has it open, and
 // whoever watches it has.
 //
@@ -70,6 +72,25 @@ int renamed(kal_dir d, std::string_view a, std::string_view b) {
 }
 
 }  // namespace
+
+// Who fetched something for a program closes its directory, as a language's cache does, or everybody's way into it.
+UTest a_directory_its_owner_closed_is_the_owners_again{"a_directory_its_owner_closed_is_the_owners_again", [] {
+    scratch s;
+    const directory d(s.at);
+    const auto set = [&](std::string_view name, int writable) { return kal_fs_set_writable_at(d.d, name.data(), name.size(), writable); };
+    const auto removed = [&](std::string_view name) { return kal_fs_remove(d.d, name.data(), name.size()); };
+    fs::create_directories(s.at / "kept/in");
+    put(s.at / "kept/in/file", "x");
+    ::chmod((s.at / "kept/in/file").c_str(), 0444);
+    ::chmod((s.at / "kept/in").c_str(), 0);
+    ::chmod((s.at / "kept").c_str(), 0555);
+    expect(eq(set("kept", 1), kal_ok) && eq(set("kept/in", 1), kal_ok));
+    expect(eq(mode_of(s.at / "kept"), 0755u) && eq(mode_of(s.at / "kept/in"), 0700u)) << "nobody else gains anything";
+    expect(eq(set("kept/in/file", 1), kal_ok) && eq(mode_of(s.at / "kept/in/file"), 0644u));
+    ::chmod((s.at / "kept/in/file").c_str(), 0666);
+    expect(eq(set("kept/in/file", 0), kal_ok) && eq(mode_of(s.at / "kept/in/file"), 0444u)) << "and nobody writes it then";
+    expect(eq(removed("kept/in/file"), kal_ok) && eq(removed("kept/in"), kal_ok) && eq(removed("kept"), kal_ok));
+}};
 
 UTest whoever_changes_a_name_meanwhile_leads_nobody_out{"whoever_changes_a_name_meanwhile_leads_nobody_out", [] {
     scratch s;

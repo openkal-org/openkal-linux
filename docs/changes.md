@@ -10,6 +10,8 @@ openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src
   kernel has no such form of upon the directory above the last part. A pipe, a socket or a device is not opened.
 - **Who may use a file that replaces another** (`KAL_RENAME_KEEP_ACCESS`, `src/rename.cpp`): its owner and group, the nine
   bits of its mode, and its list of others (`system.posix_acl_access`).
+- **Whether a node may be written** (`kal_fs_set_writable_at`): the owner's bit of its mode, and all three of a directory's;
+  nobody's where it may not be.
 - **Which names were changed** in a directory whose changes are kept apart (`kal_fs_apart_begin`): what the overlay wrote. A
   directory that was made is told by its lacking the note of where it comes from (`user.overlay.origin`), since not every
   kernel marks one as opaque. A mark this implementation does not know is `kal_err_not_supported`.
