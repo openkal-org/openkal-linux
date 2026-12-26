@@ -2,11 +2,6 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
-## What 0.28.13 adds (openkal 0.27.7)
-
-A message to an IPv4 broadcast address is sent to every host of the link (`KAL_DGRAM_PROP_BROADCAST`): `SO_BROADCAST` is set
-when a datagram endpoint is opened. It is built over openkal 0.27.4 to 0.27.6 as well, which have the position.
-
 ## What 0.28.12 adds
 
 openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src/interface.h`):
@@ -43,6 +38,7 @@ program's root and its user's; shows at
 `/etc/resolv.conf` who answers for names, where the kernel was told by `ip=`; has the kernel run images by it, so that a shell there
 starts one as any program; and gives its user the nodes of the machine's
 screens, of what is typed, pointed and touched, and of its sound, beside those of its graphics cards.
+- **A message to every host of a link** (`KAL_DGRAM_PROP_BROADCAST`): `SO_BROADCAST` is set when a datagram endpoint is opened.
 
 ## What 0.28.11 changes
 
