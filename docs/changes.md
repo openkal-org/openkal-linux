@@ -10,8 +10,9 @@ openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src
   kernel has no such form of upon the directory above the last part. A pipe, a socket or a device is not opened.
 - **Who may use a file that replaces another** (`KAL_RENAME_KEEP_ACCESS`, `src/rename.cpp`): its owner and group, the nine
   bits of its mode, and its list of others (`system.posix_acl_access`).
-- **Which names were changed** in a directory whose changes are kept apart (`kal_fs_apart_begin`): what the overlay wrote. A mark
-  this implementation does not know is `kal_err_not_supported`.
+- **Which names were changed** in a directory whose changes are kept apart (`kal_fs_apart_begin`): what the overlay wrote. A
+  directory that was made is told by its lacking the note of where it comes from (`user.overlay.origin`), since not every
+  kernel marks one as opaque. A mark this implementation does not know is `kal_err_not_supported`.
 - **A directory's names** (`kal_event_watch`): `inotify`, one for a queue. On a volume another computer or program keeps it is
   refused, since the kernel tells there of this computer's changes alone. That the directory itself was removed is told by the
   one it is in, where this user may read that one.

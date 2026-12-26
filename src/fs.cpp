@@ -573,7 +573,7 @@ bool listing_take(listing* s, okl_uptr dir) {
 
 // --- the marks of an overlay (kal_fs_apart_begin) ---------------------------------------------
 
-enum class mark { none, opaque, unknown };
+enum class mark { none, opaque, fresh, unknown };
 
 mark mark_of(okl_long directory) {
     char v = 0;
@@ -583,7 +583,10 @@ mark mark_of(okl_long directory) {
     if (opaque == 1 && v != 'y') return mark::unknown;
     // Asked for its length alone: whether it has one.
     if (okl::sys(okl::nr_fgetxattr, directory, as("user.overlay.redirect"), 0, 0) != -okl::e_nodata) return mark::unknown;
-    return opaque == 1 ? mark::opaque : mark::none;
+    if (opaque == 1) return mark::opaque;
+    // Of a directory it brought from the base the kernel notes where it comes from, if only that this cannot be said. One without the
+    // note was made here: such a one is marked opaque by some kernels and by others not, where nothing beneath has its name.
+    return okl::sys(okl::nr_fgetxattr, directory, as("user.overlay.origin"), 0, 0) == -okl::e_nodata ? mark::fresh : mark::none;
 }
 
 int changed_how(int in, const okl::kdirent64& e, bool anew, int* what) {
@@ -601,7 +604,7 @@ int changed_how(int in, const okl::kdirent64& e, bool anew, int* what) {
     const mark m = mark_of(fd);
     okl::sys(okl::nr_close, fd);
     if (m == mark::unknown) return kal_err_not_supported;
-    *what = anew || m == mark::opaque ? KAL_APART_REPLACED : KAL_APART_BENEATH;
+    *what = anew || m != mark::none ? KAL_APART_REPLACED : KAL_APART_BENEATH;
     return kal_ok;
 }
 
@@ -1083,9 +1086,10 @@ int kal_fs_list_next(kal_dir d, kal_uintptr* iter,
 
 // WHAT WAS CHANGED, AS THE OVERLAY KEEPS IT (0.28.12, apart.cpp). `changes' in the kept directory has a node for each
 // name that is not the base's any more: a character device 0/0 for one that is gone, a directory marked opaque
-// for one that took another's place, a directory without the mark for one that has something changed beneath it,
-// and anything else for what was written. A program in the result can make none of the marks: the kernel makes no
-// such device for it, and keeps an attribute of that name under another.
+// for one that took another's place, one without a note of where it comes from for one that was made, any other
+// directory for one that has something changed beneath it, and anything else for what was written. A program in
+// the result can make none of the marks: the kernel makes no such device for it, and keeps an attribute of that
+// name under another.
 //
 // A MARK THIS DOES NOT KNOW IS NOT GUESSED AT. A directory with the redirection of another, or one whose removals
 // are kept as attributes, is of a kernel arranged otherwise, and the caller is sent to compare.
@@ -1113,7 +1117,7 @@ int kal_fs_apart_begin(kal_dir kept, const char* at, kal_uintptr len, kal_uintpt
         here = next;
         const mark m = mark_of(here);
         if (m == mark::unknown) { okl::sys(okl::nr_close, here); return kal_err_not_supported; }
-        anew = anew || m == mark::opaque;
+        anew = anew || m != mark::none;
         part = last ? nullptr : rest + 1;
     }
     listing* const s = listing_begun(static_cast<int>(here), kept.h, true, anew);
