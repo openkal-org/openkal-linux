@@ -49,7 +49,7 @@ kernel copies a tree of files into a new space by name only; one that has change
 the start.
 
 **A list of program formats** belongs to a user namespace from Linux 6.7. Its entries last as long as it
-is mounted, at `/proc/sys/fs/binfmt_misc`. The loader named there is this program, where a note of
+is mounted, at `/proc/sys/fs/binfmt_misc`. A machine's first program makes the one of the machine. The loader named there is this program, where a note of
 its file (`OPENKAL`, type 7) says that it is a loader.
 
 **The helper.** Ubuntu since 23.10 lets no ordinary program use a namespace it makes, unless a rule of

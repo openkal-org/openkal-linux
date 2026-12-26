@@ -16,7 +16,8 @@
 //   run <word>                    a word of its command line, in order; the first is the program's path
 //
 // Places, disks and directories are mounted in the order of their lines, each with the directories above it made, so
-// that one may lie beneath another. A program that is an ok image is run by this program, which is its loader.
+// that one may lie beneath another. A program that is an ok image is run by this program, which is its loader, and so is
+// each that a program there starts.
 //
 // ITS ROOT is a mount in memory, made before anything else, with nothing in it but this program at
 // /.okrun/okrun and the mount points: the files a Linux starts with are its very root, which nothing can move
@@ -591,6 +592,14 @@ bool is_image(const char* in, const char* path) {
 struct refusal { okl_long step, error; };
 enum : okl_long { to_become = 1, to_enter = 2, to_run = 3 };
 
+// An image is started by any program here as another is: the kernel has this one run it. Without the list no program but this one
+// can start an image.
+void know_images(const char* loader) {
+    okl_long r = okl::view::register_images(loader);
+    if (!failed(r)) r = okl::view::attach(r, okl::view::kFormats);
+    if (failed(r)) line("images are started by their loader alone (error ", number(r), ")");
+}
+
 // The program, in its group, as its user, on the streams given: its number. A program that cannot be started
 // is said and the machine powered off.
 okl_long start(const plan& p, const okl_long (&stream)[3], okl_long terminal, const char* procs) {
@@ -681,6 +690,7 @@ bool asked(const char* name) {
     take_root(p);
     mount_all(p);
     name_the_resolver();
+    know_images(p.loader);
     char own[64], procs[96];
     text o(own, sizeof own);
     o << kGroup << "/" << unit::kProgramGroup;
