@@ -2300,15 +2300,20 @@ struct limited {
     okl_u64  departed;      // 0.27.2: the time of its programs collected outside it
     okl_u64  reported;      // 0.27.2: the most it was ever reported to have used
 };
-constexpr int kLimited = 64;
+constexpr int kLimited = 4096;   // as many as this program holds units (src/unit.cpp)
 limited g_limited[kLimited];
+int g_limited_top = 0;           // one more than the highest row that was ever used: none beyond it is looked at
 volatile int g_limited_lock = 0;
 void lock_limited()   { while (__atomic_exchange_n(&g_limited_lock, 1, __ATOMIC_ACQUIRE)) okl::sys(okl::nr_sched_yield); }
 void unlock_limited() { __atomic_store_n(&g_limited_lock, 0, __ATOMIC_RELEASE); }
 
 limited* row_of(okl_long unit) {
-    for (auto& r : g_limited) if (r.unit == unit) return &r;
+    for (int i = 0; i < g_limited_top; ++i) if (g_limited[i].unit == unit) return &g_limited[i];
     return nullptr;
+}
+limited* free_row() {
+    if (limited* r = row_of(0)) return r;
+    return g_limited_top < kLimited ? &g_limited[g_limited_top++] : nullptr;
 }
 
 bool holds_a_limit(const limited& r) { return r.unit != 0 && (r.limit != 0 || r.processor != 0) && !r.ended; }
@@ -2462,7 +2467,7 @@ bool keep_row(okl_long unit) {
     lock_limited();
     limited* r = row_of(unit);
     if (r == nullptr) {
-        r = row_of(0);
+        r = free_row();
         if (r != nullptr) *r = limited{ unit, 0, 0, 0, 0, 0 };
     }
     unlock_limited();
@@ -2479,10 +2484,12 @@ void supervise(void*) {
         okl_u64 worst = 0;   // the largest memory use, in thousandths of its limit
         okl_u64 wait_ns = 500000000;
         bool any = false;
-        for (int i = 0; i < kLimited; ++i) {
+        for (int i = 0;; ++i) {
             lock_limited();
-            const limited r = g_limited[i];
+            const bool within = i < g_limited_top;
+            const limited r = within ? g_limited[i] : limited{};
             unlock_limited();
+            if (!within) break;
             if (!holds_a_limit(r)) continue;
             any = true;
             okl_u64 memory = 0, time = 0;
@@ -2523,7 +2530,7 @@ void supervise(void*) {
             // a supervisor still running and started none.
             lock_limited();
             bool again = false;
-            for (const auto& r : g_limited) if (holds_a_limit(r)) again = true;
+            for (int i = 0; i < g_limited_top; ++i) if (holds_a_limit(g_limited[i])) again = true;
             unlock_limited();
             if (!again || __atomic_exchange_n(&g_supervising, 1, __ATOMIC_ACQ_REL)) return;
             continue;
@@ -2671,7 +2678,7 @@ int kal_process_job_limit(kal_job j, kal_uintptr kind, kal_u64 value) {
 
     lock_limited();
     limited* r = row_of(unit);
-    if (r == nullptr && value != 0) r = row_of(0);
+    if (r == nullptr && value != 0) r = free_row();
     if (r == nullptr) { unlock_limited(); return value == 0 ? kal_ok : kal_err_no_memory; }
     if (r->unit == 0) *r = limited{ unit, 0, 0, 0, 0, 0 };
     if (kind == KAL_JOB_LIMIT_MEMORY) r->limit = value;

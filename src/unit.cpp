@@ -266,11 +266,14 @@ void sweep(const char* parent) {
 // THE WORD OF A KEPT UNIT IS A ROW AND ITS GENERATION, marked by the highest bit; a
 // process group's is its number, which is far below. The two highest bits mark a
 // unit opened by its reference, which is held by nothing (clause 7.18).
-constexpr int         kRows = 256;
+//
+// As many as a program holds: one that manages runs holds each until it has ended. A row that was never used is memory
+// nobody touched, and none beyond `g_top' is looked at.
+constexpr int         kRowBits = 12, kRows = 1 << kRowBits;
 constexpr unsigned    kWordBits = sizeof(kal_uintptr) * 8;
 constexpr kal_uintptr kKept = kal_uintptr{1} << (kWordBits - 1);
 constexpr kal_uintptr kSeen = kal_uintptr{1} << (kWordBits - 2);
-constexpr kal_uintptr kGenerations = (kSeen >> 8) - 1;
+constexpr kal_uintptr kGenerations = (kSeen >> kRowBits) - 1;
 
 struct row {
     kal_uintptr generation;
@@ -284,6 +287,7 @@ struct row {
     okl_long    leader;
 };
 row g_rows[kRows];
+int g_top = 0;                 // one more than the highest that was ever used
 volatile int g_lock = 0;
 struct locked {
     locked()  { while (__atomic_exchange_n(&g_lock, 1, __ATOMIC_ACQUIRE)) sys(okl::nr_sched_yield); }
@@ -292,16 +296,18 @@ struct locked {
 
 row* row_of(kal_uintptr word) {
     if ((word & (kKept | kSeen)) != kKept) return nullptr;
-    row& r = g_rows[word & 0xffu];
-    return r.used && r.generation == ((word >> 8) & kGenerations) ? &r : nullptr;
+    row& r = g_rows[word & (kRows - 1)];
+    return r.used && r.generation == ((word >> kRowBits) & kGenerations) ? &r : nullptr;
 }
+kal_uintptr word_of(int i) { return kKept | (g_rows[i].generation << kRowBits) | static_cast<kal_uintptr>(i); }
 kal_uintptr add(int directory, okl_long leader) {
     locked hold;
     for (int i = 0; i < kRows; ++i) {
         row& r = g_rows[i];
         if (r.used) continue;
         r = row{ (r.generation + 1) & kGenerations, true, directory, -1, -1, 0, false, false, leader };
-        return kKept | (r.generation << 8) | static_cast<kal_uintptr>(i);
+        if (i >= g_top) g_top = i + 1;
+        return word_of(i);
     }
     return 0;
 }
@@ -661,11 +667,14 @@ bool exceeded(kal_uintptr word) {
 }
 
 void wait_for_ceiling(okl_u64 ns) {
-    kpollfd at[kRows];
+    // Those beyond this many are looked at again when the time is over, as each one is.
+    constexpr int kAtOnce = 256;
+    kpollfd at[kAtOnce];
     int n = 0;
     {
         locked hold;
-        for (const row& r : g_rows) if (r.used && r.events >= 0 && !r.reached) at[n++] = kpollfd{ r.events, 2 /* POLLPRI */, 0 };
+        for (int i = 0; i < g_top && n < kAtOnce; ++i)
+            if (const row& r = g_rows[i]; r.used && r.events >= 0 && !r.reached) at[n++] = kpollfd{ r.events, 2 /* POLLPRI */, 0 };
     }
     ktimespec ts{ static_cast<okl_i64>(ns / 1000000000ull), static_cast<okl_i64>(ns % 1000000000ull) };
     sys(nr_ppoll, as(at), n, as(&ts), 0, 0);
@@ -675,8 +684,7 @@ void wait_for_ceiling(okl_u64 ns) {
         kal_uintptr word = 0;
         {
             locked hold;
-            for (int k = 0; k < kRows; ++k)
-                if (g_rows[k].used && g_rows[k].events == at[i].fd) word = kKept | (g_rows[k].generation << 8) | static_cast<kal_uintptr>(k);
+            for (int k = 0; k < g_top; ++k) if (g_rows[k].used && g_rows[k].events == at[i].fd) word = word_of(k);
         }
         if (word != 0) exceeded(word);
     }
@@ -692,11 +700,12 @@ kal_uintptr of_ended(okl_long pid) {
     text p(path, sizeof path);
     p << hierarchy() << group;
     alive_name(path);
-    for (int i = 0; i < kRows; ++i) {
+    for (int i = 0;; ++i) {
         kal_uintptr word = 0;
         {
             locked hold;
-            if (g_rows[i].used && g_rows[i].directory >= 0) word = kKept | (g_rows[i].generation << 8) | static_cast<kal_uintptr>(i);
+            if (i >= g_top) break;
+            if (g_rows[i].used && g_rows[i].directory >= 0) word = word_of(i);
         }
         const int dir = word != 0 ? directory(word) : -1;
         if (dir < 0 || !path_of(dir, held, sizeof held)) continue;

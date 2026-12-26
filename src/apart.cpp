@@ -50,9 +50,12 @@ constexpr okl_long kWaitAny = 0x40000000;   // __WALL: an image whose end is no 
 
 // --- the handles this program holds ----------------------------------------------------
 
+// As many as a program holds: one that manages branches holds each until its last program has ended. A row that was
+// never used is memory nobody touched, and none beyond `g_top' is looked at.
 struct row { okl_u64 mount; int user, names; unsigned handles; };
-constexpr int kRows = 128;
+constexpr int kRows = 4096;
 row g_rows[kRows];
+int g_top = 0;                 // one more than the highest that was ever used
 volatile int g_lock = 0;
 struct locked {
     locked()  { while (__atomic_exchange_n(&g_lock, 1, __ATOMIC_ACQUIRE)) sys(okl::nr_sched_yield); }
@@ -67,7 +70,7 @@ okl_u64 mount_of(int fd) {
     return failed(r) || (x.mask & 0x1000) == 0 ? 0 : x.mount;
 }
 row* row_of(okl_u64 mount) {
-    if (mount != 0) for (row& r : g_rows) if (r.handles != 0 && r.mount == mount) return &r;
+    if (mount != 0) for (int i = 0; i < g_top; ++i) if (g_rows[i].handles != 0 && g_rows[i].mount == mount) return &g_rows[i];
     return nullptr;
 }
 
@@ -264,9 +267,10 @@ bool adopt(int fd, int user, int mount) {
         locked hold;
         // A copy of one this program holds already: the namespaces are the same.
         if (row* r = row_of(id)) { ++r->handles; sys(nr_close, user); sys(nr_close, mount); return true; }
-        for (row& r : g_rows) {
-            if (r.handles != 0) continue;
-            r = row{ id, user, mount, 1 };
+        for (int i = 0; i < kRows; ++i) {
+            if (g_rows[i].handles != 0) continue;
+            g_rows[i] = row{ id, user, mount, 1 };
+            if (i >= g_top) g_top = i + 1;
             g_any = true;
             return true;
         }

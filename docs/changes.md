@@ -24,6 +24,11 @@ Corrected: a program started without grants in a directory that no name leads to
 apart, was told that its first directory is called `(unreachable)/`; it is told `.`, as of one that was removed.
 How such a program is given a name is in the [design notes](design.md).
 
+Corrected: a program that manages others holds more at once: 4,096 directories whose changes are kept apart (128 before),
+4,096 kept units (256), and 4,096 units with a limit or a question about their use (64). One more was refused as a lack of
+memory, or as a failure of the device where it came by a message. A row that was never used costs nothing
+(`tests/many_are_held_at_once.cpp`).
+
 A machine's first program (`src/first.cpp`) takes `disk <name> <path>`, an ext4 on the disk of that name, which at `/` is the
 program's root and its user's; shows at
 `/etc/resolv.conf` who answers for names, where the kernel was told by `ip=`; has the kernel run images by it, so that a shell there
