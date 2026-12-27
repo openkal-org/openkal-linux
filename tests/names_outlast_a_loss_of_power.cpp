@@ -1,8 +1,7 @@
 // The names a directory holds outlast a loss of power once they are committed (openkal 0.27.6, clause 7.30:
 // `kal_fs_flush_dir', KAL_FS_PROP_DURABLE_NAMES), on each file system the position is stated for that this machine makes.
 //
-// The power is taken by tests/power/volume.sh, which has the device drop whatever is written from then on, and mounts the
-// volume again as a computer would find it. OPENKAL_TEST_POWER names that script and OPENKAL_TEST_POWER_VOLUMES the volumes,
+// The power is taken by tests/power/volume.sh, which mounts the volume again from what was on its device in that moment. OPENKAL_TEST_POWER names that script and OPENKAL_TEST_POWER_VOLUMES the volumes,
 // absolute directories with `:' between them; CI makes one of each format. Without them there is nothing to observe.
 //
 // Two things are observed beside it. A name that was not committed is lost on one volume at least, or the power was not
