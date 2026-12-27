@@ -1180,7 +1180,7 @@ kal_uintptr kal_fs_props(kal_dir d) {
          | KAL_FS_PROP_ATTENUATE
          // Changes kept in it (0.27.4), which are written; and what a flush promises.
          | (!(rights & okl::rights::read_only) && okl::apart::can_keep(format) ? KAL_FS_PROP_APART : 0u)
-         | (okl::apart::is_durable(format) ? KAL_FS_PROP_DURABLE_FLUSH : 0u)
+         | (okl::apart::is_durable(format) ? KAL_FS_PROP_DURABLE_FLUSH | KAL_FS_PROP_DURABLE_NAMES : 0u)
          | ((rights & okl::rights::read_only) ? KAL_FS_PROP_READ_ONLY : 0u)
          | ((rights & okl::rights::unchanging) ? KAL_FS_PROP_UNCHANGING : 0u)
          // 0.27.6: what was changed is told of what was kept in it; and what a rename and a handle keep to.
@@ -1327,6 +1327,24 @@ int kal_fs_unlock(kal_file f, kal_u64 start, kal_u64 len) {
     // one the file does not hold is no change.
     if (rc == kal_ok && start == 0 && len == 0) flock_whole(okl::unpack(f.h), okl::lock_un);
     return rc;
+}
+
+// --- the names a directory holds, committed ---------------------------------
+//
+// `fsync' of the directory, which fsync(2) names as what a name needs besides the
+// file's. The handle was opened for its name alone (`dir_handle_flags'), and the
+// kernel answers EBADF for one of those: it is opened again, by the name it has for
+// itself, for reading. A user who may search a directory and not read it is refused.
+int kal_fs_flush_dir(kal_dir d) {
+    const okl::directory b(d.h);
+    if (b < 0) return kal_err_invalid;
+    const okl_long fd = okl::openat(b, reinterpret_cast<okl_long>("."), okl::o_rdonly | okl::o_directory | okl::o_cloexec);
+    if (okl::failed(fd)) return okl::translate(fd);
+    okl_long r;
+    do r = okl::sys(okl::nr_fsync, fd); while (okl::interrupted(r));
+    okl::sys(okl::nr_close, fd);
+    // A volume that has nothing to commit says so of every one of its directories.
+    return !okl::failed(r) || r == -okl::e_inval ? kal_ok : okl::translate(r);
 }
 
 // --- how much the volume holds ----------------------------------------------

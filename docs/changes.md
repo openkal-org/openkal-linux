@@ -15,6 +15,9 @@ openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src
 - **Which names were changed** in a directory whose changes are kept apart (`kal_fs_apart_begin`): what the overlay wrote. A
   directory that was made is told by its lacking the note of where it comes from (`user.overlay.origin`), since not every
   kernel marks one as opaque. A mark this implementation does not know is `kal_err_not_supported`.
+- **A directory's names, committed** (`kal_fs_flush_dir`, `KAL_FS_PROP_DURABLE_NAMES`): `fsync` of the directory, opened again
+  for reading, since the handle a program holds is one the kernel does not flush. Stated for the formats whose files last;
+  ext4, XFS, btrfs and F2FS are observed with their power taken (`tests/names_outlast_a_loss_of_power.cpp`).
 - **A directory's names** (`kal_event_watch`): `inotify`, one for a queue. On a volume another computer or program keeps it is
   refused, since the kernel tells there of this computer's changes alone. That the directory itself was removed is told by the
   one it is in, where this user may read that one.

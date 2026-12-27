@@ -281,3 +281,25 @@ UTest marks_of_a_programs_own_are_not_believed{"marks_of_a_programs_own_are_not_
     ::setxattr(held.c_str(), "user.overlay.redirect", "elsewhere", 9, 0);
     expect(eq(what("", "kept-dir"), -kal_err_not_supported));
 }};
+
+// That names outlast the loss of power is seen where the power is taken, in a machine (luban's tests/nets). Here: what is
+// claimed is done, of a directory that is empty, of one whose name was changed, and beneath a handle with less; and one
+// that may not be read is refused and not passed over.
+UTest the_names_of_a_directory_are_committed{"the_names_of_a_directory_are_committed", [] {
+    scratch s;
+    fs::create_directories(s.at / "in/deep");
+    const directory d{ s.at / "in" }, deep{ s.at / "in/deep" };
+    if (!(kal_fs_props(d.d) & kal::fs::durable_names.bits)) { skip("this volume does not say that its names last"); return; }
+    expect(eq(kal_fs_flush_dir(deep.d), kal_ok));
+    put(s.at / "in/a", "a");
+    fs::rename(s.at / "in/a", s.at / "in/b");
+    expect(eq(kal_fs_flush_dir(d.d), kal_ok));
+    kal_dir less{};
+    kal_dir_rights rights{};
+    rights.self_size = sizeof rights;
+    rights.flags     = kal::fs::dir_read_only.bits;
+    expect(fatal(kal_fs_dir_attenuate(d.d, &rights, &less) == kal_ok));
+    expect(eq(kal_fs_flush_dir(less), kal_ok)) << "it changes nothing";
+    kal::fs::close(less);
+    expect(eq(kal_fs_flush_dir(kal_dir{}), kal_err_invalid));
+}};
