@@ -43,6 +43,10 @@
 // ITS DEVICES. The machine is its program's alone, so the nodes of its screens and graphics cards (/dev/dri), of what is
 // typed, pointed and touched (/dev/input) and of its sound (/dev/snd) are its user's.
 //
+// ITS TIME is that of the machine's own clock (/sys/class/rtc/rtc0). A kernel reads that when it starts and counts from there, and
+// is told nothing where it was held or the computer under it slept; so the two are compared before the program starts and every
+// ten seconds, and the kernel's is set where they are more than a second apart.
+//
 // WHEN IT ENDS its status is one line on the console, `first: exit <n>' or `first: signal <n>', and the machine
 // is written out and powered off. What cannot be done is said on the console, with the line of the file it is
 // about, and the machine is powered off.
@@ -572,6 +576,31 @@ void give_devices(okl_u32 uid, okl_u32 gid) {
         });
 }
 
+// --- the time --------------------------------------------------------------------------------
+
+constexpr okl_long kLooks = 10;    // seconds from one comparison to the next
+
+// The seconds since 1970 the machine's clock says; 0 where it has none.
+okl_long clock_says() {
+    char    b[24];
+    okl_u64 s = 0;
+    return attribute("/sys/class/rtc", "rtc0", "since_epoch", b, sizeof b) && digits(b, okl_u64{1} << 40, s) ? static_cast<okl_long>(s) : 0;
+}
+
+bool near(okl_long a, okl_long b) { return a - b <= 1 && b - a <= 1; }
+
+void keep_time() {
+    const okl_long says = clock_says();
+    okl::ktimespec now{};
+    if (says == 0 || failed(sys(okl::nr_clock_gettime, 0 /* CLOCK_REALTIME */, as(&now))) || near(static_cast<okl_long>(now.sec), says)) return;
+    // Read again: a time is not set by one reading. It says whole seconds, of which half a one has gone as likely as not.
+    const okl_long again = clock_says();
+    if (!near(again, says)) return;
+    now.sec = again;
+    now.nsec = 500000000;
+    sys(okl::nr_clock_settime, 0, as(&now));
+}
+
 // --- the program -----------------------------------------------------------------------------
 
 // Whether a file is an ok image: by its name's ending, or the mark its identification carries (as the list of
@@ -655,13 +684,17 @@ okl_long start(const plan& p, const okl_long (&stream)[3], okl_long terminal, co
     power_off();
 }
 
-// Everything left to process 1 is collected until the program has ended; its status.
+// Everything left to process 1 is collected until the program has ended, and the time is kept; the program's status.
 int await(okl_long program) {
+    // Held back, the signal that one has ended waits for whoever asks, also when it came before.
+    const okl::ksigset ended = okl::ksigset{1} << (17 /* SIGCHLD */ - 1);
+    sys(okl::nr_rt_sigprocmask, 0 /* SIG_BLOCK */, as(&ended), 0, sizeof ended);
+    const okl::ktimespec looks{ clock_says() ? kLooks : 3600, 0 };
     for (;;) {
         int status = 0;
-        const okl_long got = sys(okl::nr_wait4, -1, as(&status), 0x40000000 /* __WALL */, 0);
-        if (okl::interrupted(got)) continue;
-        if (got == program || failed(got)) return status;
+        const okl_long got = sys(okl::nr_wait4, -1, as(&status), 0x40000001 /* __WALL | WNOHANG */, 0);
+        if (got == program || (failed(got) && !okl::interrupted(got))) return status;
+        if (got == 0 && failed(sys(okl::nr_rt_sigtimedwait, as(&ended), 0, as(&looks), sizeof ended))) keep_time();
     }
 }
 
@@ -702,6 +735,7 @@ bool asked(const char* name) {
     give_devices(p.uid, p.gid);
     const okl_long plain = failed(console) ? 2 : console;
     const okl_long stream[3] = { failed(port) ? plain : port, failed(port) ? plain : port, plain };
+    keep_time();
     const okl_long program = start(p, stream, console, procs);
     const int status = await(program);
     if ((status & 0x7f) == 0) line("exit ", static_cast<okl_u64>((status >> 8) & 0xff));

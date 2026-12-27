@@ -23,6 +23,9 @@ openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src
   one it is in, where this user may read that one.
 - **A bound upon connecting** (`kal_timeout_conn_open`): `SO_SNDTIMEO`.
 
+A machine's first program (`src/first.cpp`) keeps the kernel's time at that of the machine's clock, also after the machine
+was held or the computer under it slept.
+
 Corrected: a program started without grants in a directory that no name leads to, as one whose changes are kept
 apart, was told that its first directory is called `(unreachable)/`; it is told `.`, as of one that was removed.
 How such a program is given a name is in the [design notes](design.md).
