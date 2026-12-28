@@ -19,6 +19,8 @@ case $do in
   cut)
     loop=$(losetup --noheadings --output NAME --associated "$file" | tr -d ' ')
     dmsetup suspend --nolockfs "$name"; cp --sparse=always "$file" "$file.then"; dmsetup resume "$name"
-    umount "$at"; dmsetup remove --retry "$name"; losetup --detach "$loop"
+    # What is found then is copied by now. A program of the computer's that looks at new volumes may have a file open here for a moment.
+    for left in $(seq 50 -1 0); do if [ "$left" = 0 ]; then umount "$at"; elif umount "$at" 2> /dev/null; then break; else sleep 0.1; fi; done
+    dmsetup remove --retry "$name"; losetup --detach "$loop"
     mv "$file.then" "$file"; switched_on; mount "$device" "$at" ;;
 esac
