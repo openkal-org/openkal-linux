@@ -2,6 +2,18 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.13 mends
+
+Two operations that a program of 32 bits (`i686-linux`) was refused, and one of 64 bits had:
+
+- Beneath a handle whose names lead nowhere (`KAL_DIR_NO_RESOLVE`, 0.28.12) no directory was opened, no node marked and no
+  socket reached: `kal_err_invalid`. No link was followed. `openat2` refuses the flag for large files beside the one for a
+  node that is opened for its name alone, which `openat` passes over.
+- A directory whose changes are kept apart was not made (`kal_fs_dir_apart`, 0.28.7): the message that hands it over was
+  longer than what it held.
+
+The specification's conformance suite runs on `i686-linux-musl` in this repository's CI, in every kind of examination.
+
 ## What 0.28.12 adds
 
 openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src/interface.h`):

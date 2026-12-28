@@ -250,6 +250,11 @@ jobs:
           # this system does not allow is refused and not ignored.
           bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart,send,whole
 
+      # A PROGRAM OF THIRTY-TWO BITS, on the same kernel (0.28.13): its structures are others, and the kernel
+      # reads them by another door. It is linked with openkal-musl, by the platform's row for it.
+      - name: Every interface, in a program of thirty-two bits
+        run: bash .spec/tools/run-conformance.sh openkal-linux . full,optional,secret,foreground,event,unit,apart,send,whole --target i686-linux-musl --platform openkal-platform@0.33.14
+
       # THE SAME IN A PROCESS THAT IS ANOTHER'S (openkal 0.27.5, clause 10.2): the statement
       # is one of the link, so it is another program. Optimised, since a compiler that had
       # taken the default for the value would show it here and not in the build above.

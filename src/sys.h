@@ -911,7 +911,8 @@ inline okl_long openat(okl_long dirfd, okl_long path, okl_long flags, okl_long m
 // -ELOOP. `mode' is of a file that may be made and zero otherwise, as the kernel has it.
 inline okl_long openat_unled(okl_long dirfd, const char* path, okl_long flags, okl_u32 mode = 0) {
 #if defined(__i386__)
-    flags |= 0100000;  // O_LARGEFILE
+    // Not of a node that is opened for its name alone: this call refuses what `openat' passes over (-EINVAL).
+    if (!(flags & o_path)) flags |= 0100000;  // O_LARGEFILE
 #endif
     struct { okl_u64 flags, mode, resolve; } how{ static_cast<okl_u64>(flags), mode, 0x04 | 0x02 /* NO_SYMLINKS, NO_MAGICLINKS */ };
     okl_long r;
