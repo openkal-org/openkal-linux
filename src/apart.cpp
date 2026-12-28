@@ -95,12 +95,16 @@ struct header {
 };
 struct alignas(okl_uptr) three { okl_uptr len; int level, type; int fd[4]; };
 constexpr okl_uptr kThree = sizeof(okl_uptr) + 2 * sizeof(int) + 3 * sizeof(int);
+// As much of it as is sent: up to where the next would begin. What is left over in `three' on a thirty-two bit system the
+// kernel would read as the beginning of another, and refuse (-EINVAL).
+constexpr okl_uptr kSent = (kThree + sizeof(okl_uptr) - 1) / sizeof(okl_uptr) * sizeof(okl_uptr);
+static_assert(kSent <= sizeof(three));
 
 void answer(int to, okl_long outcome, const int* fd) {
     three c{ kThree, 1 /* SOL_SOCKET */, 1 /* SCM_RIGHTS */, {} };
     vector_of v{ &outcome, sizeof outcome };
     header h{ nullptr, 0, &v, 1, nullptr, 0, 0 };
-    if (fd != nullptr) { okl::copy(c.fd, fd, 3 * sizeof(int)); h.control = &c; h.control_n = sizeof c; }
+    if (fd != nullptr) { okl::copy(c.fd, fd, 3 * sizeof(int)); h.control = &c; h.control_n = kSent; }
     sys(okl::nr_sendmsg, to, as(&h), okl::msg_nosignal);
 }
 okl_long answered(int from, int* fd) {
