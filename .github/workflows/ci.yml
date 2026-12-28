@@ -310,6 +310,23 @@ jobs:
           test "$(stat -f -c %T /mnt/nfs)" = nfs
           echo "OPENKAL_TEST_NETWORK_VOLUME=/mnt/nfs" >> "$GITHUB_ENV"
 
+      # For `names_outlast_a_loss_of_power': a volume of each format whose names are stated to last, which the test finds
+      # again as it was on the device. F2FS is not in every kernel of these machines; the three others have to be.
+      - name: Volumes whose power can be taken
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq --no-install-recommends btrfs-progs xfsprogs f2fs-tools > /dev/null
+          volumes=
+          for format in ext4 xfs btrfs f2fs; do
+            if ! sudo modprobe "$format" && ! grep -qw "$format" /proc/filesystems; then
+              echo "this kernel has no $format"; [ "$format" = f2fs ]; continue
+            fi
+            sudo tests/power/volume.sh make "$format" "/mnt/$format"
+            volumes+="${volumes:+:}/mnt/$format"
+          done
+          echo "OPENKAL_TEST_POWER=$PWD/tests/power/volume.sh" >> "$GITHUB_ENV"
+          echo "OPENKAL_TEST_POWER_VOLUMES=$volumes" >> "$GITHUB_ENV"
+
       - name: Point at the specification's working tree
         run: |
           # run-conformance.sh has already done this; it is repeated because a

@@ -15,10 +15,16 @@ openkal 0.27.6, on Linux, and built over openkal 0.27.4 and 0.27.5 as well (`src
 - **Which names were changed** in a directory whose changes are kept apart (`kal_fs_apart_begin`): what the overlay wrote. A
   directory that was made is told by its lacking the note of where it comes from (`user.overlay.origin`), since not every
   kernel marks one as opaque. A mark this implementation does not know is `kal_err_not_supported`.
+- **A directory's names, committed** (`kal_fs_flush_dir`, `KAL_FS_PROP_DURABLE_NAMES`): `fsync` of the directory, opened again
+  for reading, since the handle a program holds is one the kernel does not flush. Stated for the formats whose files last;
+  ext4, XFS, btrfs and F2FS are observed with their power taken (`tests/names_outlast_a_loss_of_power.cpp`).
 - **A directory's names** (`kal_event_watch`): `inotify`, one for a queue. On a volume another computer or program keeps it is
   refused, since the kernel tells there of this computer's changes alone. That the directory itself was removed is told by the
   one it is in, where this user may read that one.
 - **A bound upon connecting** (`kal_timeout_conn_open`): `SO_SNDTIMEO`.
+
+A machine's first program (`src/first.cpp`) keeps the kernel's time at that of the machine's clock, also after the machine
+was held or the computer under it slept.
 
 Corrected: a program started without grants in a directory that no name leads to, as one whose changes are kept
 apart, was told that its first directory is called `(unreachable)/`; it is told `.`, as of one that was removed.
@@ -38,6 +44,7 @@ program's root and its user's; shows at
 `/etc/resolv.conf` who answers for names, where the kernel was told by `ip=`; has the kernel run images by it, so that a shell there
 starts one as any program; and gives its user the nodes of the machine's
 screens, of what is typed, pointed and touched, and of its sound, beside those of its graphics cards.
+- **A message to every host of a link** (`KAL_DGRAM_PROP_BROADCAST`): `SO_BROADCAST` is set when a datagram endpoint is opened.
 
 ## What 0.28.11 changes
 
