@@ -120,8 +120,21 @@ bool is_image(const beginning& b, const char* name) {
     const okl_uptr n = length(name);
     return is || (n > 4 && (equal(name + n - 4, ".oke") || equal(name + n - 4, ".okb")));
 }
-// 0; 1 where another one reads it, and its first bytes are in `b' then; 2 for an image, 3 for this image's own file; or an error. `found':
-// its name, in which nothing is a link.
+// ANOTHER COPY OF A LOADER, which lies where this image does and so cannot be laid out beside it: a program at this place that says it runs
+// images (the note of openkal, clause 12.4, type 7). What it would do with its arguments this one does.
+bool is_loader(okl_long f, const beginning& b, const part* all) {
+    const auto any = [&](auto&& is) { for (int i = 0; i < b.head().part_count; ++i) if (is(all[i])) return true; return false; };
+    return any([](const part& p) { return p.type == kLoaded && p.at == kPlace; }) && any([&](const part& p) {
+        struct { unsigned name, value, kind; char owner[8]; } note;
+        for (okl_u64 at = 0; p.type == kNote && at + sizeof note <= p.in_file; at += 12 + ((okl_u64{note.name} + 3) & ~okl_u64{3}) + ((okl_u64{note.value} + 3) & ~okl_u64{3})) {
+            if (ask(nr_pread64, f, as(&note), sizeof note, static_cast<okl_long>(p.offset + at)) != static_cast<okl_long>(sizeof note)) return false;
+            if (note.kind == 7 && note.name == sizeof note.owner && equal(note.owner, "OPENKAL")) return true;
+        }
+        return false;
+    });
+}
+// 0; 1 where another one reads it, and its first bytes are in `b' then; 2 for an image, 3 for this image's own file or a copy of it; or an
+// error. `found': its name, in which nothing is a link.
 okl_long looked_at(const char* name, beginning& b, files& f, char* found) {
     place p;
     p.found = found;
@@ -137,6 +150,7 @@ okl_long looked_at(const char* name, beginning& b, files& f, char* found) {
     if (is_image(b, name)) return shared().images != 0 ? 2 : -e_noexec;
     const part* const all = b.parts(f.program);
     if (all == nullptr) return -e_noexec;
+    if (is_loader(f.program, b, all)) return 3;
     for (int i = 0; i < b.head().part_count; ++i) {
         const part& it = all[i];
         if (it.type != kInterpreter) continue;

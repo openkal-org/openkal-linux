@@ -90,7 +90,8 @@ ways: the links that have an address, without that of the hardware, and `stat`, 
 processors did is not known, and said to be nothing.
 
 **An image in such a start** is run by its loader, which is this program: nothing is mapped, and what the loader asks by a name
-is answered in place (`src/sys.h`, `sys`).
+is answered in place (`src/sys.h`, `sys`). Another copy of a loader, as one that was installed, lies at the place this one has. It is
+known by its note (openkal, clause 12.4, type 7), and this one does what it was asked to.
 
 What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of
 `tools/linux-programs.sh`; `--no-relax` is among them because lld before 19 shortens an address above 4 GiB to its lower half.

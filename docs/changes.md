@@ -18,7 +18,8 @@ finds files and starts programs beneath each.
 **Linux programs find names of their own where there is no namespace** (feature `linux-programs`, x86_64 and aarch64). A
 loader with this feature maps a program itself and answers its calls that carry a name, so a start may grant names on Android.
 Nothing is held to them, and confinement is not claimed there. The [design notes](design.md#where-the-kernel-gives-no-namespace)
-say how it is done and what it costs. A program without the feature is as before.
+say how it is done and what it costs. A program without the feature is as before. Where a program starts another copy of a loader,
+the loader that is there does what it was asked to, for both lie at one place.
 
 A file that may be started, and that the system does not let this program start, as no file of an application's own on Android, is
 started by the loader.
