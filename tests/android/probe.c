@@ -1,8 +1,9 @@
 /* An application that starts the programs a file names, as an application starts them: in its domain (SELinux), beneath its list of calls
  * (seccomp), from the one place it may execute files of. `adb shell' and `run-as' are held to neither in the same way.
  *
- * Its directory has `steps': a line is a command, its words parted by tabs. The first is a program of the package, `x' for `libx.so';
- * a `<NAME>=<value>' before it is its environment's; `@' in a word is that directory. What they say goes into `said', each ends with `-> <status>', and `done' is there at last.
+ * Its directory has `steps': a line is a command, its words parted by tabs. The first is a program of the package, `x' for `libx.so',
+ * or a name from `/'; a `<NAME>=<value>' before it is its environment's, which has the package's programs in $PROGRAMS; `@' in a word is
+ * that directory. What they say goes into `said', each ends with `-> <status>', and `done' is there at last.
  */
 #include <android/native_activity.h>
 #include <dlfcn.h>
@@ -43,12 +44,13 @@ static void* steps(void* none) {
         if (n == 0) continue;
         int at = 0;
         while (at + 1 < n && strchr(words[at], '=') != NULL) ++at;
-        snprintf(program, sizeof program, "%s/lib%s.so", programs, words[at]);
+        const int whole = words[at][0] == '/';
+        snprintf(program, sizeof program, "%s%s%s%s", whole ? "" : programs, whole ? "" : "/lib", words[at], whole ? "" : ".so");
         const pid_t child = fork();
         if (child == 0) {
             dup2(open("/dev/null", O_RDONLY), 0);
             dup2(said, 1), dup2(said, 2);
-            setenv("HOME", files, 1), setenv("TMPDIR", files, 1);
+            setenv("HOME", files, 1), setenv("TMPDIR", files, 1), setenv("PROGRAMS", programs, 1);
             for (int k = 0; k < at; ++k) putenv(words[k]);
             execv(program, words + at);
             dprintf(2, "%s: %s\n", program, strerror(errno));
