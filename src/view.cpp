@@ -549,6 +549,27 @@ okl_u32 available() {
     // From Linux 6.7 a list of program formats is a user namespace's own.
     return names | confine | network | (kernel_from(6, 7) ? images : 0u);
 }
+#if defined(OKL_LINUX_PROGRAMS)
+// ASKED BY A FILE THAT IS NO PROGRAM: a system that starts files says so (ENOEXEC), one that starts none of these refuses it before it looks
+// what the file is.
+bool starts_what_the_system_refuses() {
+    static int known = 0;    // 1 yes, 2 no
+    int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (k == 0) {
+        k = 2;
+        if (chosen() == mapped) {
+            const okl_long f = sys(okl::nr_memfd_create, as("no program"), 1 /* MFD_CLOEXEC */);
+            const char* const none[] = { nullptr };
+            if (!failed(f)) {
+                if (sys(okl::nr_execveat, f, as(""), as(none), as(none), okl::at_empty_path) == -okl::e_acces) k = 1;
+                sys(okl::nr_close, f);
+            }
+        }
+        __atomic_store_n(&known, k, __ATOMIC_RELEASE);
+    }
+    return k == 1;
+}
+#endif
 bool overlays() {
     static int known = 0;   // 1 yes, 2 no
     int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);

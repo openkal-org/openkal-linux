@@ -21,8 +21,8 @@ Nothing is held to them, and confinement is not claimed there. The [design notes
 say how it is done and what it costs. A program without the feature is as before. Where a program starts another copy of a loader,
 the loader that is there does what it was asked to, for both lie at one place.
 
-A file that may be started, and that the system does not let this program start, as no file of an application's own on Android, is
-started by the loader.
+Where the system lets an application start none of its own files, as Android, the loader starts them, and the system's programs
+too: a shell of the system's starts the files of a project then.
 
 What Android refuses to tell an application is answered from what it does tell: the links of the network, `/proc/stat`, `uptime`,
 `loadavg` and `version`; and memory shared by a name lies in the root that is given.

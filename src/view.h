@@ -56,6 +56,10 @@ inline constexpr okl_uptr kOrderBytes = okl_uptr{1} << 20;   // reserved; what i
 
 // Which of names, confine, network and images a start may ask for where this program runs.
 okl_u32 available();
+#if defined(OKL_LINUX_PROGRAMS)
+// Whether this image has to start what the system lets nobody here start: a file that did not come with the system or the application.
+bool starts_what_the_system_refuses();
+#endif
 // Whether this kernel has the union of two directories a directory kept apart is (apart.cpp).
 bool overlays();
 // Whether a program the administrator allowed makes the namespaces.

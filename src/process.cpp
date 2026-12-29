@@ -1517,22 +1517,16 @@ int kal_process_spawn(const kal_spawn* how,
                       const char** envp, const kal_uintptr* envp_lens, kal_uintptr envc,
                       const kal_spawn_streams* streams,
                       kal_process* out) {
-    const int r = start_program(how, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
 #if defined(OKL_LINUX_PROGRAMS)
-    // A FILE THAT MAY BE STARTED, IN A SYSTEM THAT LETS THIS PROGRAM START NONE OF ITS OWN (0.28.14): Android says so of an application's
-    // files. This image lays a program out itself (linux/program.h), and does so then: with names, and all of them the caller's.
-    if (r == kal_err_permission && how->grant_count == 0 && (how->flags & (KAL_SPAWN_GRANT_NAMES | KAL_SPAWN_CONFINE)) == 0) {
-        const okl::directory b(how->base.h);
-        const okl::terminated name(path, path_len);
-        if (b >= 0 && name.ok && !okl::failed(okl::sys(okl::nr_faccessat, b, reinterpret_cast<okl_long>(name.buf), 1 /* X_OK */))) {
-            kal_spawn named = *how;
-            named.flags |= KAL_SPAWN_GRANT_NAMES;
-            if (const int again = start_program(&named, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
-                again != kal_err_not_supported) return again;
-        }
+    // A SYSTEM THAT STARTS NONE OF AN APPLICATION'S OWN FILES (0.28.14), as Android: this image lays a program out itself (linux/program.h),
+    // with names, and all of them the caller's. A program of the system's is started so as well: what it starts is refused otherwise.
+    if (how->grant_count == 0 && (how->flags & (KAL_SPAWN_GRANT_NAMES | KAL_SPAWN_CONFINE)) == 0 && okl::view::starts_what_the_system_refuses()) {
+        kal_spawn named = *how;
+        named.flags |= KAL_SPAWN_GRANT_NAMES;
+        return start_program(&named, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
     }
 #endif
-    return r;
+    return start_program(how, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
 }
 
 // A channel: a pair of streams of which one end is meant to cross a spawn.
