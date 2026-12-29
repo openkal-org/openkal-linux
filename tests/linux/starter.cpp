@@ -135,7 +135,9 @@ extern "C" int main(int argc, char** argv, char** envp) {
     kal_uintptr n = 0, m = 0;
     for (int k = i; k < argc; ++k, ++n) words[n] = argv[k], lengths[n] = okl::length(argv[k]);
     for (; envp[m] != nullptr; ++m) theirs[m] = okl::length(envp[m]);
-    kal_spawn how{ root, work, nullptr, grants, count, KAL_SPAWN_GRANT_NAMES };
+    // The program is one of the root it is given, where there is one: this system may have none of that name.
+    const kal_dir from = count != 0 && grants[0].len == 1 && grants[0].name[0] == '/' ? grants[0].dir : root;
+    kal_spawn how{ from, work, nullptr, grants, count, KAL_SPAWN_GRANT_NAMES };
     kal_process p{};
     if (const int r = kal_process_spawn(&how, argv[i] + 1, okl::length(argv[i]) - 1, words, lengths, n, const_cast<const char**>(envp), theirs, m, nullptr, &p); r != kal_ok) ends(argv[i], r);
     int status = 0, ended = 0;
