@@ -23,6 +23,9 @@ say how it is done and what it costs. A program without the feature is as before
 **A top of the program's own without a boundary** (openkal 0.27.7, `KAL_PROCESS_PROP_GRANT_ROOT`): another directory than the
 caller's at `/`, without `KAL_SPAWN_CONFINE`. The program finds its grants, `/dev` and `/proc`.
 
+**The files of the network may lie elsewhere than in `/etc`** (`KAL_ETC`): on a system that keeps no name server in a file, as
+Android, whoever starts a program says which directory has them ([design notes](design.md#what-a-program-reads-of-the-network)).
+
 Corrected: a unit listed one program too many for a moment, while a program in it found out how names are given
 to others. The trial is of a group of its own now.
 

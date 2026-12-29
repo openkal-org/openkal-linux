@@ -73,5 +73,14 @@ if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" names "* ]]; then
         if diff "$here/programs/names.expected" "$b.out" > "$b.diff"; then passed "names ($release)"; else failed "names ($release)" "$b.diff"; fi
     done
 fi
+# Where a start has no top of its own, what the caller finds as `/etc' is found there (`KAL_ETC', src/fs.cpp).
+if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" etc "* ]]; then
+    mkdir -p "$top/etc"; echo "nameserver 192.0.2.1" > "$top/etc/names-of-this-case"
+    for release in "${releases[@]}"; do
+        list=(); [ "$release" = none ] || list=(--android "$release")
+        said=$(KAL_ETC="$top/etc" timeout 60 "$starter" "${list[@]}" -C "$top" "/usr=/usr" -- "$(realpath "$(command -v cat)")" /etc/names-of-this-case 2>&1 < /dev/null)
+        if [ "$said" = "nameserver 192.0.2.1" ]; then passed "etc ($release)"; else echo "$said" > "$top/etc.said"; failed "etc ($release)" "$top/etc.said"; fi
+    done
+fi
 echo "$fails failed"
 [ "$fails" = 0 ]

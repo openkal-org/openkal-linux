@@ -14,6 +14,10 @@ constexpr okl_long kAbove = 1000;    // what is kept lies above what a program n
 
 bool same(const kstat& a, const kstat& b) { return a.dev == b.dev && a.ino == b.ino; }
 bool is_top(const char* name) { return name[0] == '/' && name[1] == 0; }
+bool starts_with(const char* s, const char* with) {
+    while (*with != 0 && *s == *with) ++s, ++with;
+    return *with == 0;
+}
 
 // The grants as they are found, one after the other: a name beneath an earlier one is looked for in what that one shows.
 struct written {
@@ -102,7 +106,12 @@ void begin(const view::order& o, char** argv, char** envp) {
         w.add("/proc", outside("/proc", p), false);
     } else if (callers != nullptr) {
         for (okl_u32 i = 0; i < callers->count; ++i) w.add(callers->text(callers->all[i].name), callers->text(callers->all[i].source), callers->all[i].read_only != 0 || (i == 0 && top_read_only));
-    } else w.add("/", "/", top_read_only);
+    } else {
+        w.add("/", "/", top_read_only);
+        // What the caller finds as `/etc' (fs.cpp, `KAL_ETC') its Linux programs find there too.
+        for (char** e = envp; *e != nullptr; ++e)
+            if (starts_with(*e, "KAL_ETC=/")) { w.add("/etc", *e + 8, false); break; }
+    }
 
     // The sources are the caller's names, and the names the program's: the one is asked of the caller's start, the other of this one.
     for (okl_u32 i = given ? 1 : 0; i < o.count; ++i) {

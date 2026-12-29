@@ -89,6 +89,14 @@ What a consumer has to do: declare the feature with `standalone`, and link the p
 The cost, in GitHub's machines (`tests/linux/cost.sh`): a build of some hundred small programs takes 6 % longer on aarch64
 and 10 % on x86_64, and a program's start 0.1 to 0.2 ms.
 
+## What a program reads of the network
+
+A C library above openkal reads the name servers, the hosts and the roots it trusts from files under `/etc`. A system may keep none
+there: Android answers names by a service, and tells an application alone which servers the network gave. Whoever starts a program
+there writes `resolv.conf`, `hosts` and `ssl/cert.pem` into a directory, as openkal-windows does by itself, and names it in
+`KAL_ETC`. It is found as `/etc` by the program and by those it starts, Linux programs too; a start with grants says itself what
+`/etc` is.
+
 ## A directory whose changes are kept apart
 
 An overlay is mounted in a user namespace of its own (`src/apart.cpp`). The handle is a detached copy of

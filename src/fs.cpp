@@ -162,6 +162,24 @@ bool granted(preopen* t, kal_uintptr* n) {
 // path all worked when each step was called directly.
 constexpr okl_long dir_handle_flags = okl::o_path | okl::o_directory | okl::o_cloexec;
 
+// WHAT A PROGRAM READS OF THE NETWORK, WHERE THE SYSTEM KEEPS IT ELSEWHERE (0.28.14). A C library above openkal reads the name servers, the hosts
+// and the roots it trusts from files under `/etc'. A system may have none there: Android answers names by a service of its own, and lets
+// only an application ask which servers the network gave. Whoever starts a program there has these files in a directory of theirs
+// (`resolv.conf', `hosts', `ssl/cert.pem', as openkal-windows supplies them) and names it in
+//
+//     KAL_ETC=<an absolute name>
+//
+// which is found as `/etc' then, by this program and by those it starts. A start with grants says itself what `/etc' is.
+const char* etc_elsewhere() {
+    constexpr char key[] = "KAL_ETC=";
+    for (char** e = okl::g_envp; e && *e; ++e) {
+        okl_uptr i = 0;
+        while (i < sizeof key - 1 && (*e)[i] == key[i]) ++i;
+        if (i == sizeof key - 1) return (*e)[i] == '/' ? *e + i : nullptr;
+    }
+    return nullptr;
+}
+
 preopen* table(kal_uintptr* count) {
     static preopen t[kMaxGrants];
     static kal_uintptr n = 2;
@@ -192,6 +210,10 @@ preopen* table(kal_uintptr* count) {
         // Started in `/', as a service and a container's first program are, a program
         // has one directory and not two of one name (fs.h: the names are distinct).
         if (cwd_len == 1 && g_cwd[0] == '/') { if (!okl::failed(fd1)) okl::sys(okl::nr_close, fd1); n = 1; }
+        if (const char* const etc = etc_elsewhere(); etc != nullptr) {
+            const okl_long fd = okl::openat(okl::at_fdcwd, reinterpret_cast<okl_long>(etc), dir_handle_flags, 0);
+            if (!okl::failed(fd)) t[n++] = { "/etc", 4, okl::pack(static_cast<int>(fd)) };
+        }
     }
     if (count) *count = n;
     return t;
