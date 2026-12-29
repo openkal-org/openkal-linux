@@ -8,7 +8,9 @@
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-#define OKL_LINUX_PROGRAMS    // a feature of this package that its tests are built without: a loader has it
+// Two features of this package that its tests are built without: a loader has them.
+#define OKL_LINUX_PROGRAMS
+#define OKL_STANDALONE
 #include "../src/linux/names.cpp"
 import mcpplibs.mtest;
 

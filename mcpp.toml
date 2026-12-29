@@ -98,13 +98,16 @@ flags = [
   { glob = "src/**", cxxflags = ["-fno-exceptions", "-fno-rtti",
                                  "-fno-stack-protector",
                                  "-fno-asynchronous-unwind-tables"] },
-  { glob = "src/linux/direct.cpp", cxxflags = ["-mgeneral-regs-only"] },
 ]
 
 # A Go program has the routine that runs in x28 and reads it in its signals' handlers, which may come while a call of the program is answered
 # here (src/linux/direct.cpp).
 [target.'cfg(arch = "aarch64")'.build]
 cxxflags = ["-ffixed-x28"]
+
+# Some of this file runs before a program's vector registers are kept.
+[target.'cfg(any(arch = "x86_64", arch = "aarch64"))'.build]
+flags = [{ glob = "src/linux/direct.cpp", cxxflags = ["-mgeneral-regs-only"] }]
 
 # tests/linux/ has what tools/linux-programs.sh builds. tests/arch/ is built standalone for i386 and riscv64 by tools/arch-check.sh, with the C library
 # facilities it supplies itself; the host's test programs are the others.
