@@ -1,6 +1,7 @@
 #include "sys.h"
 #include "handle.h"
 #include "lent.h"
+#include "refused.h"
 #include "rights.h"
 #include "apart.h"
 #include "unit.h"
@@ -95,9 +96,12 @@ char* put_decimal(char* o, okl_uptr v) {
 // kernel the descriptors the process has are listed from /proc/self/fd, and
 // where that is not mounted every number below the descriptor limit is tried.
 void close_on_exec_from(okl_long from) {
-    const okl_long r = okl::sys(okl::nr_close_range, from, static_cast<okl_long>(~0u),
-                                okl::close_range_cloexec);
+    // Asked once of a kernel that has none; the started image's answer is this program's too, whose memory it is in.
+    static int none = 0;
+    const okl_long r = __atomic_load_n(&none, __ATOMIC_RELAXED) ? -okl::e_nosys
+                     : okl::sys(okl::nr_close_range, from, static_cast<okl_long>(~0u), okl::close_range_cloexec);
     if (!okl::failed(r)) return;
+    if (r == -okl::e_nosys) __atomic_store_n(&none, 1, __ATOMIC_RELAXED);
 
     const okl_long dir = okl::openat( okl::at_fdcwd,
                                   reinterpret_cast<okl_long>("/proc/self/fd"),
@@ -893,6 +897,8 @@ int start_image(void* arg) {
                                  sizeof act.mask)))
             continue;
         if (act.handler == nullptr || act.handler == reinterpret_cast<void*>(1)) continue;
+        // What answers a refused call answers those made from here on as well (refused.cpp).
+        if (signo == okl::refused::signal && okl::refused::is_answered_by(act.handler)) continue;
         decltype(act) standard{};
         okl::sys(okl::nr_rt_sigaction, signo, reinterpret_cast<okl_long>(&standard), 0, sizeof standard.mask);
     }
@@ -1449,7 +1455,7 @@ int kal_process_spawn(const kal_spawn* how,
     // program run in the image would run in this program's memory; so the image
     // sets every handler to the default first, and only then takes the mask the
     // caller had (start_image).
-    okl::ksigset every = ~okl::ksigset{0}, caller_mask = 0;
+    okl::ksigset every = okl::refused::every_other, caller_mask = 0;
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&every),
              reinterpret_cast<okl_long>(&caller_mask), sizeof every);
     const okl_u32 last = (no_terminal ? okl::view::session : 0u) | (unit && join == 0 && into < 0 ? okl::view::group : 0u)

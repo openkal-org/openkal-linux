@@ -31,6 +31,7 @@
 #include "apart.h"
 #include "handle.h"
 #include "lent.h"
+#include "refused.h"
 #include "rights.h"
 #include <openkal/fs.h>
 
@@ -354,7 +355,7 @@ extern "C" int kal_fs_dir_apart(kal_dir base, kal_dir kept, kal_dir* out) {
         o.count = 2;
         char* argv[3] = { nullptr, nullptr, nullptr };
         maker m{ &o, reinterpret_cast<char*>(memory) + bytes + stacks, argv + 2 };
-        okl::ksigset every = ~okl::ksigset{0}, mask = 0;
+        okl::ksigset every = okl::refused::every_other, mask = 0;
         sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, as(&every), as(&mask), sizeof every);
         const okl_long child = okl::clone_on_stack(&make, reinterpret_cast<char*>(memory) + bytes + 2 * stacks, static_cast<int>(kShareMemory | kWaitForStart), &m);
         sys(okl::nr_rt_sigprocmask, 2, as(&mask), 0, sizeof mask);

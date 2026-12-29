@@ -24,6 +24,7 @@
 #include "tls.h"
 #include "view.h"
 #include "first.h"
+#include "refused.h"
 #include <openkal/memory.h>
 #include <openkal/abort.h>
 
@@ -137,6 +138,7 @@ extern "C" [[noreturn]] void __okl_start_c(long* sp) {
     char** argv = reinterpret_cast<char**>(sp + 1);
     char** envp = argv + argc + 1;
     okl::record(argc, argv, envp);
+    okl::refused::answer_from_now_on();
 
     // Started under the helper's name it is the helper, and not the program it was
     // linked for (view.h).

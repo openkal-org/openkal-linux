@@ -2,6 +2,19 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.14 mends
+
+**A call the system refuses by ending the program is answered as one it does not have** (`src/refused.cpp`). Android ends
+an application at a call beside its release's list, and a program of this implementation ended at its first: `mseal` or
+`mount_setattr`, which are asked of a kernel that may not have them. SIGSYS is handled from the first instruction on, and
+the refused call answers `ENOSYS`, after which everything goes the way it goes on an older kernel. It is so for the calls of
+this module; one of a C library or of the program goes to whoever had the signal before, or ends the program as it would
+have. In the start of a program the signal is neither held nor given its default until the image is replaced. In another's
+process nothing is installed (clause 10.2).
+
+The lists of Android 10, 12, 14, 15, 16 and 17 are put on a process in this repository's tests (`tests/android_calls.h`), which
+finds files and starts programs beneath each.
+
 ## What 0.28.13 mends
 
 Two operations that a program of 32 bits (`i686-linux`) was refused, and one of 64 bits had:

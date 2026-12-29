@@ -144,7 +144,11 @@ int kal_timeout_wait_process(kal_process p, kal_u64 ns, int* status, int* termin
     // not wait at all, and a handler for SIGCHLD would take a facility away
     // from the program above. Either way the program is not collected here;
     // `okl_process_close' collects it, as after `kal_process_wait'.
-    const okl_long fd = okl::sys(okl::nr_pidfd_open, pid, 0);
+    // A kernel that has none is asked once: a wait in short steps would ask at each, and where the call is
+    // refused by a signal every asking costs one (refused.cpp).
+    static int none = 0;
+    const okl_long fd = __atomic_load_n(&none, __ATOMIC_RELAXED) ? -okl::e_nosys : okl::sys(okl::nr_pidfd_open, pid, 0);
+    if (fd == -okl::e_nosys) __atomic_store_n(&none, 1, __ATOMIC_RELAXED);
     constexpr okl_u64 interval_ns = 1000000ull;   // one millisecond, without a descriptor
     okl_u64 waited = 0;
     for (;;) {
