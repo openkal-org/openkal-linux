@@ -255,11 +255,23 @@ okl_long to_who_one_is(okl_long n, const okl_long* x) {
     char* const* const envp = reinterpret_cast<char* const*>(x[3]);
     char name[kName];
     if (!empty(x[1])) {
-        // Beneath a descriptor: by the name that has here.
-        if (name_in(x[1])[0] == '/' || static_cast<int>(x[0]) == at_fdcwd) return start(name_in(x[1]), argv, envp);
+        const char* const by = name_in(x[1]);
+        if ((x[4] & kNoFollow) != 0) {
+            place p;
+            kstat st{};
+            if (const okl_long r = find(x[0], by, last::kept, p); failed(r)) return r;
+            if (!failed(kfstatat(at_fdcwd, p.at, &st, kNoFollow)) && (st.mode & 0170000) == 0120000) return -e_loop;
+        }
+        if (by[0] == '/' || static_cast<int>(x[0]) == at_fdcwd) return start(by, argv, envp);
+        // Beneath a descriptor: by the name that has here, and this one as it was written. A script is told it, and one file that is several
+        // programs reads there which it is to be.
         place p;
         p.found = name;
-        if (const okl_long r = find(x[0], name_in(x[1]), (x[4] & kNoFollow) != 0 ? last::kept : last::followed, p); failed(r)) return r;
+        if (const okl_long r = find(x[0], ".", last::followed, p); failed(r)) return r;
+        const okl_uptr n = length(name), more = length(by);
+        if (n + 1 + more >= sizeof name) return -e_nametoolong;
+        if (n > 1) name[n] = '/';
+        copy(name + (n > 1 ? n + 1 : n), by, more + 1);
         return start(name, argv, envp);
     }
     // Of a descriptor alone: by the name its file has, or, where it has none here, by the descriptor's, which this image opens before it is
