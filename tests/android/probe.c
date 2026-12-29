@@ -38,7 +38,8 @@ static void* steps(void* none) {
         char* words[256] = { 0 };
         int n = 0;
         line[strcspn(line, "\n")] = 0;
-        for (char* one = strtok(line, "\t"); one != NULL && n < 255; one = strtok(NULL, "\t")) words[n++] = word(one);
+        char* rest = NULL;
+        for (char* one = strtok_r(line, "\t", &rest); one != NULL && n < 255; one = strtok_r(NULL, "\t", &rest)) words[n++] = word(one);
         if (n == 0) continue;
         snprintf(program, sizeof program, "%s/lib%s.so", programs, words[0]);
         const pid_t child = fork();
