@@ -1,4 +1,5 @@
 // A program is started, and laid out in this image as the kernel would have laid it out (program.h).
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "file.h"
 #include "numbers.h"

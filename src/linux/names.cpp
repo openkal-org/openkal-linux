@@ -7,6 +7,7 @@
 // made of its name. A remembered one is forgotten by every program of the start as soon as one of them makes a link
 // or moves a directory (`changed'). What a program outside of the start does meanwhile is not seen: a directory that
 // is replaced by a link from outside is followed by the kernel then, from its own root.
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "names.h"
 

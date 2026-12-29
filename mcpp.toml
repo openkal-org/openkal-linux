@@ -133,8 +133,8 @@ standalone = { defines = ["OKL_STANDALONE"] }
 
 # Linux programs that find names of their own where the kernel gives no namespace (src/linux/program.h).
 #
-# For a loader: a program that is `standalone' and is laid at the place that file names (`--image-base').
-# x86_64 and aarch64.
+# For a loader: a program that is `standalone' and is laid at the place that file names (`--image-base'), on x86_64 and aarch64. Elsewhere it
+# changes nothing.
 linux-programs = { defines = ["OKL_LINUX_PROGRAMS"] }
 
 # The tests are written with the mtest library (mcpp-community/mtest): each file

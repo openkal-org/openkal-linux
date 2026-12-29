@@ -10,6 +10,7 @@
 // that has too little is left as it is.
 //
 // WHAT IS NO INSTRUCTION is not touched: only sections are looked through that a file says are to be executed.
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "ready.h"
 #include "direct.h"

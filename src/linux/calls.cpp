@@ -2,6 +2,7 @@
 //
 // The kernel is asked with a name in which it follows no link but by what `find' went through. Whether the last part is a
 // link is asked together with the thing itself where the call has a way to say `not through a link'.
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "numbers.h"
 #include "direct.h"

@@ -1,5 +1,6 @@
 // The first program of a start that finds names of its own by this (program.h): what it finds is written down, and it is started as
 // each program after it is.
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "program.h"
 #include "../view.h"

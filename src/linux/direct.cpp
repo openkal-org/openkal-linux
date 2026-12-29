@@ -13,6 +13,7 @@
 // (`-ffixed-x28').
 //
 // THIS UNIT USES NO REGISTER OF THE VECTOR UNIT (mcpp.toml, `-mgeneral-regs-only'): some of it runs before those are kept.
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "direct.h"
 #include "numbers.h"

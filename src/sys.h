@@ -40,6 +40,12 @@ using okl_u16   = unsigned short;
 using okl_u8    = unsigned char;
 using okl_uptr  = __UINTPTR_TYPE__;
 
+// The feature `linux-programs' is of a program that this implementation is the whole environment of --- another runtime would have it first,
+// and what one image hands to the next --- on the two architectures it is written for. A package may ask for it wherever it is built.
+#if defined(OKL_LINUX_PROGRAMS) && !(defined(OKL_STANDALONE) && (defined(__x86_64__) || defined(__aarch64__)))
+#undef OKL_LINUX_PROGRAMS
+#endif
+
 namespace okl {
 
 // --- the calling convention ------------------------------------------------

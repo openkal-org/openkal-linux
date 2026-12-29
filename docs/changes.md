@@ -2,7 +2,7 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
-## What 0.28.14 mends
+## What 0.28.14 adds and mends
 
 **A call the system refuses by ending the program is answered as one it does not have** (`src/refused.cpp`). Android ends
 an application at a call beside its release's list, and a program of this implementation ended at its first: `mseal` or
@@ -14,6 +14,17 @@ process nothing is installed (clause 10.2).
 
 The lists of Android 10, 12, 14, 15, 16 and 17 are put on a process in this repository's tests (`tests/android_calls.h`), which
 finds files and starts programs beneath each.
+
+**Linux programs find names of their own where there is no namespace** (feature `linux-programs`, x86_64 and aarch64). A
+loader with this feature maps a program itself and answers its calls that carry a name, so a start may grant names on Android.
+Nothing is held to them, and confinement is not claimed there. The [design notes](design.md#where-the-kernel-gives-no-namespace)
+say how it is done and what it costs. A program without the feature is as before.
+
+**A top of the program's own without a boundary** (openkal 0.27.7, `KAL_PROCESS_PROP_GRANT_ROOT`): another directory than the
+caller's at `/`, without `KAL_SPAWN_CONFINE`. The program finds its grants, `/dev` and `/proc`.
+
+Corrected: a unit listed one program too many for a moment, while a program in it found out how names are given
+to others. The trial is of a group of its own now.
 
 ## What 0.28.13 mends
 

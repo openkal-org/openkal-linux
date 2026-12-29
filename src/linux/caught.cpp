@@ -15,6 +15,7 @@
 //
 // WHAT THE SYSTEM REFUSES of the program comes the same way, and is answered as a call that is not there. So does what it refuses of
 // this image (refused.cpp).
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "direct.h"
 #include "numbers.h"

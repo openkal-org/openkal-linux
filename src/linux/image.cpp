@@ -2,6 +2,7 @@
 //
 // An image asks its loader, and the loader is this program, which the filter lets ask the kernel. So nothing is mapped and nothing is
 // caught: the loader starts as it does otherwise, and what it asks by a name is answered as a Linux program's is (sys.h, `sys').
+#include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "numbers.h"
 #include "program.h"

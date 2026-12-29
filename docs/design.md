@@ -59,6 +59,36 @@ again. Any program for which this implementation is the whole environment is the
 started under that name (`src/prepare.cpp`), so what is installed is the loader the user already has.
 Its order is data in a file held by a descriptor; it is checked before it is used.
 
+### Where the kernel gives no namespace
+
+Android lets no application make a namespace, and lets it start no file of its own. The feature `linux-programs`
+(`src/linux/`) is for a loader there, on x86_64 and aarch64. Such a loader maps a program itself, as the kernel would
+have, and answers those of the program's calls that carry a name.
+
+| Step | How |
+|---|---|
+| a call comes to the loader | a filter (`seccomp`) turns it into `SIGSYS`; it holds for all the program starts |
+| the loader's own calls pass | the filter reads the place of the instruction, and the loader lies at one no program has: `0x550000000000`, on aarch64 `0x400000000` |
+| the name becomes one outside | from a list that all programs of the start share, in a file of no name |
+| a place that asks again | is replaced by a jump: a copy of its page is changed, made executable and moved over the original |
+| a start | is this loader once more, by the descriptor of its own file |
+
+A place costs a program three signals at most. A file whose calls were met often, as a C library's, is replaced once for all
+the programs of a start, and costs those that come later none.
+
+**No boundary is claimed.** A program shares its memory with what answers it. `KAL_PROCESS_PROP_GRANT_NAMES`,
+`KAL_PROCESS_PROP_GRANT_ROOT` and `KAL_PROCESS_PROP_STARTS_IMAGES` are stated, and `KAL_PROCESS_PROP_CONFINE_PROGRAMS` is
+not. The way is taken where a namespace and the helper are both refused; the caller asks and is answered as before.
+
+**An image in such a start** is run by its loader, which is this program: nothing is mapped, and what the loader asks by a name
+is answered in place (`src/sys.h`, `sys`).
+
+What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of
+`tools/linux-programs.sh`; `--no-relax` is among them because lld before 19 shortens an address above 4 GiB to its lower half.
+
+The cost, in GitHub's machines (`tests/linux/cost.sh`): a build of some hundred small programs takes 6 % longer on aarch64
+and 10 % on x86_64, and a program's start 0.1 to 0.2 ms.
+
 ## A directory whose changes are kept apart
 
 An overlay is mounted in a user namespace of its own (`src/apart.cpp`). The handle is a detached copy of
@@ -308,5 +338,7 @@ the thread-pointer convention in `src/tls.h`.
   CI provides each of them and counts a skip as a failure.
 - The conformance suite runs three times in CI: with the system as Ubuntu ships it, where every view is
   refused; through the helper; and in a second compiler's build.
+- `tests/linux/programs.sh` runs Linux programs in a system of files of their own beneath the lists of calls that Android 10
+  to 17 allow: a shell and its tools, Python, git, a compiler with its sanitizers, Node, Bun, Go and Java, on both architectures.
 - `tools/arch-check.sh` builds the standalone form for one architecture and runs it, under qemu where the
   machine is another.
