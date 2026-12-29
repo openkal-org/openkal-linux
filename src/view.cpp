@@ -155,9 +155,11 @@ struct making {
     char     at[24];     // where the new names are assembled; empty when they are the caller's
     okl_long self;       // this image's entry in the /proc the caller sees
     okl_long formats;    // the list of program formats, until it has its place
+    bool     rooted = false;    // another directory than the caller's at `/', and nothing that holds the program to it (rule 5)
     [[noreturn]] void stop(okl_long why) { fail(o.report, why); }
     void must(okl_long r) { if (failed(r)) stop(r); }
     bool confined() const { return (o.flags & confine) != 0; }
+    bool topped() const { return confined() || rooted; }
     // An own user space's root may undo what was arranged, so a program that is one,
     // or whose space needed one, runs one space further in.
     bool nested() const { return user == 0 || (o.flags & images) != 0; }
@@ -233,7 +235,11 @@ void make_devices(making& m) {
 // caller's own names where it is not.
 void arrange(making& m, int* tree) {
     okl_u32 first = 0;
-    if (m.confined()) {
+    if (m.topped()) {
+        // What a program needs in order to run is the caller's where nothing holds it.
+        static constexpr const char* needed[] = { "/dev", "/proc" };
+        okl_long callers[2] = { -1, -1 };
+        for (int i = 0; i < 2; ++i) if (m.rooted && !m.granted(needed[i])) callers[i] = copy_of(needed[i], kBeneath);
         // The new top lies over a directory every system has, whose content was needed
         // for nothing that is still to come.
         static constexpr const char* place[] = { "/tmp", "/mnt", "/usr", "/proc" };
@@ -255,13 +261,18 @@ void arrange(making& m, int* tree) {
             t << m.at << own;
             if (!given) m.must(sys(okl::nr_mkdirat, okl::at_fdcwd, as(p), 0755));
         }
-        if (!m.granted("/dev")) make_devices(m);
+        if (m.confined() && !m.granted("/dev")) make_devices(m);
+        for (int i = 0; i < 2; ++i) if (callers[i] >= 0) {
+            text t(p, sizeof p);
+            t << m.at << needed[i];
+            attach(callers[i], p);    // where the top has no directory for it there is none
+        }
         first = given ? 1 : 0;
     }
     for (okl_u32 i = first; i < m.o.count; ++i) {
         const char* name = m.name(i);
         // The directory there already, `/' above all, by which a program that asks finds the rest.
-        if (!m.confined() && !m.o.grants[i].read_only && same_node(m.o.grants[i].directory, name)) continue;
+        if (!m.topped() && !m.o.grants[i].read_only && same_node(m.o.grants[i].directory, name)) continue;
         char p[okl::max_name + 32];
         text t(p, sizeof p);
         t << m.at << name;
@@ -283,7 +294,7 @@ bool found(const making& m, const char* was, okl_long fd, char* out, okl_uptr ca
     }
     text t(out, cap);
     t << was;
-    return !m.confined() && t.ok && same_node(fd, out);
+    return !m.topped() && t.ok && same_node(fd, out);
 }
 
 // A CONFINED PROGRAM SHARES ITS STARTER'S TERMINAL, and may not put input into it: the
@@ -318,15 +329,15 @@ int become(void* arg) {
     making& m = *static_cast<making*>(arg);
     order& o = m.o;
     char path[okl::max_name + 32], program[okl::max_name + 32];
-    if (m.confined()) {
+    if (m.topped()) {
         text t(path, sizeof path);
-        if (!m.granted("/proc")) {
+        if (m.confined() && !m.granted("/proc")) {
             t << m.at << "/proc";
             if (const okl_long r = mount("proc", path, "proc", kNoSetuser | kNoDevices | kNoPrograms, nullptr); failed(r)) m.stop(refused(r));
         }
-        if (m.formats >= 0) m.place_formats();
+        if (m.confined() && m.formats >= 0) m.place_formats();
         if (o.count == 0 || !okl::equal(m.name(0), "/")) m.must(read_only(okl::at_fdcwd, m.at, 0));
-        if (!m.granted("/dev")) {
+        if (m.confined() && !m.granted("/dev")) {
             text d(path, sizeof path);
             d << m.at << "/dev";
             m.must(read_only(okl::at_fdcwd, path, 0));
@@ -631,6 +642,7 @@ void stamp(char** envp) {
     }
     if (o.flags & network) m.must(raise_loopback());
     if (o.flags & images)  m.must(m.formats = register_images(o.text(o.loader)));   // by its name, which the new names may cover
+    m.rooted = !m.confined() && o.count != 0 && equal(m.name(0), "/") && !same_node(o.grants[0].directory, "/");
     arrange(m, tree);
 
     if (!m.confined()) {

@@ -51,7 +51,7 @@ constexpr okl_long kAlways[] = {
 struct where { okl_long call; unsigned argument; };
 // With something in an argument, and not else. The set of signals a wait holds; the name a message goes to.
 constexpr where kWith[] = { { c_ppoll, 3 }, { c_epoll_pwait, 4 }, { c_epoll_pwait2, 4 }, { c_pselect6, 5 }, { c_sendto, 4 } };
-// Of the descriptor that is kept.
+// Of the two descriptors that are kept.
 constexpr where kKept[] = { { c_close, 0 }, { c_dup3, 1 },
 #if defined(__x86_64__)
     { c_dup2, 1 },
@@ -77,9 +77,10 @@ int compose(filter& f, int kept) {
         f.add(kIs, kHere, 0, to_allowed());
         f.add(kLoad, kNumber);
         for (const auto& w : kKept) {
-            f.add(kIs, static_cast<unsigned>(w.call), 0, 2);
+            f.add(kIs, static_cast<unsigned>(w.call), 0, 3);
             f.add(kLoad, argument(w.argument, false));
-            f.add(kIs, static_cast<unsigned>(kept), to_asked(), to_allowed());
+            f.add(kIs, static_cast<unsigned>(kept), to_asked(), 0);
+            f.add(kIs, static_cast<unsigned>(kept) + 1, to_asked(), to_allowed());
         }
         for (const auto& w : kWith) {
             f.add(kIs, static_cast<unsigned>(w.call), 0, 4);
@@ -88,10 +89,10 @@ int compose(filter& f, int kept) {
             f.add(kLoad, argument(w.argument, true));
             f.add(kIs, 0, to_allowed(), to_asked());
         }
-        // A range of descriptors that has the kept one in it.
+        // A range of descriptors that has one of the kept in it.
         f.add(kIs, static_cast<unsigned>(c_close_range), 0, 4);
         f.add(kLoad, argument(0, false));
-        f.add(kFrom, static_cast<unsigned>(kept) + 1, to_allowed(), 0);
+        f.add(kFrom, static_cast<unsigned>(kept) + 2, to_allowed(), 0);
         f.add(kLoad, argument(1, false));
         f.add(kFrom, static_cast<unsigned>(kept), to_asked(), to_allowed());
         for (const okl_long c : kAlways) f.add(kIs, static_cast<unsigned>(c), to_asked(), 0);

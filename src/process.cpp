@@ -2141,7 +2141,7 @@ int kal_process_end_as_requested(void) {
 
 static kal_uintptr shown_props() {
     const okl_u32 v = okl::view::available();
-    return ((v & okl::view::names) ? KAL_PROCESS_PROP_GRANT_NAMES : 0u)
+    return ((v & okl::view::names) ? KAL_PROCESS_PROP_GRANT_NAMES | KAL_PROCESS_PROP_GRANT_ROOT : 0u)
          | ((v & okl::view::confine) ? KAL_PROCESS_PROP_CONFINE_PROGRAMS : 0u)
          | ((v & okl::view::network) ? KAL_PROCESS_PROP_OWN_NETWORK : 0u)
          | ((v & okl::view::images) && runs_images() ? KAL_PROCESS_PROP_STARTS_IMAGES : 0u);

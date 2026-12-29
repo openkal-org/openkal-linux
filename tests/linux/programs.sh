@@ -16,7 +16,7 @@ top="$(mktemp -d)"; trap 'rm -rf "$top"' EXIT
 fails=0; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # The root is one of its own, in which this computer's directories are found where they are.
-mkdir "$top/root"; given=()
+mkdir -p "$top"/root/{work,kept,far/away}; given=()
 for d in /*; do
     case "$d" in /work | /kept | /far | /lost+found) continue ;; esac
     if [ -L "$d" ]; then ln -s "$(readlink "$d")" "$top/root$d"; elif [ -d "$d" ] && [ -x "$d" ]; then mkdir "$top/root$d"; given+=("$d=$d"); fi

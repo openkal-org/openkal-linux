@@ -4,7 +4,8 @@
 #
 #   tests/linux/cost.sh <starter> [<rounds>]
 #
-# A build of 120 small files may take a tenth longer, and a start 0.1 ms: more is a failure where STRICT is set.
+# On a machine of GitHub for aarch64 a build of 120 small files takes 6 to 7 % longer, a program that is started alone 0.1 ms, and one that
+# bash starts 0.15 ms (2026-12-30). Where STRICT is set, 15 % and 0.3 ms are a failure: these machines differ among each other by half.
 set -uo pipefail
 starter="$(realpath "$1")"; rounds="${2:-5}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT; cd "$work"
@@ -62,4 +63,4 @@ a=$(least < starts.itself); b=$(least < starts.named); c=$(least < build.itself)
 awk -v a="$a" -v b="$b" -v c="$c" -v d="$d" -v strict="${STRICT:-}" 'BEGIN {
     more = (b - a) / 500 / 1000; slower = (d - c) * 100 / c
     printf "a start: %.2f ms, %+.3f ms\na build: %.0f ms, %+.1f %%\n", a / 500 / 1000, more, c / 1000, slower
-    if (strict != "" && (more > 0.1 || slower > 10)) { print "more than it may be"; exit 1 } }'
+    if (strict != "" && (more > 0.3 || slower > 15)) { print "more than it may be"; exit 1 } }'

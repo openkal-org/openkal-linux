@@ -295,6 +295,7 @@ jobs:
           a directory is made whose changes are kept apart
           each grant is found at its name, with its rights, and the rest as before
           a confined program finds its grants at their names, with their rights, and nothing else
+          under a top of its own a program finds its grants and nothing else, though nothing holds it to them
           a confined program does not reach a program outside its start
           a program with a network of its own reaches itself by the loopback, and not a listener outside
           OBSERVATIONS

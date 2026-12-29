@@ -8,7 +8,7 @@
 namespace okl::lnx {
 
 inline constexpr okl_uptr kName = 4096;      // PATH_MAX
-inline constexpr okl_uptr kGrants = 64;
+inline constexpr okl_uptr kGrants = 68;      // what a start may give, and what is found beside it (begin.cpp)
 
 // WHAT ALL PROGRAMS OF ONE START SHARE: what they find, and how often something they found became another thing.
 // It lies in a file with no name, whose descriptor `kept' every program of the start holds; a program that is
@@ -31,7 +31,7 @@ inline constexpr okl_uptr kPrepared = 64;
 struct book {
     okl_u32 size, version;
     okl_u32 links;           // counted up where a name may have become a link (`changed')
-    int     kept;
+    int     kept;            // its descriptor; the next one is this image's file, by which every program is started
     okl_u32 held;            // whether the filter is on
     okl_u32 count;
     int     making;          // one file is made ready at a time
@@ -52,10 +52,10 @@ enum class last { followed, kept };
 
 // A name outside, and, where `found' has room for it (kName), the program's own for it, in which nothing is a link.
 struct place {
-    char     at[kName];
     okl_uptr n;
-    bool     read_only;
     char*    found = nullptr;
+    bool     read_only;
+    char     at[kName];    // the last, for as a rule its beginning is all that is touched
 };
 // Where the program's `name' is, beneath a directory (a descriptor, or AT_FDCWD); an error's number where it is
 // not among what the program finds. A name that is there may be of nothing: the kernel says so.

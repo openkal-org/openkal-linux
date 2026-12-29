@@ -223,8 +223,9 @@ okl_long start(const char* name, char* const* argv, char* const* envp) {
     if (f.reader >= 0) sys(nr_fcntl, f.reader, f_setfd, 0);
     // A program may have had every descriptor closed at its next start.
     sys(nr_fcntl, shared().kept, f_setfd, 0);
+    sys(nr_fcntl, shared().kept + 1, f_setfd, 0);
     leaves_for_good(true);
-    const okl_long e = sys(nr_execve, as("/proc/self/exe"), as(words + at), as(environment));
+    const okl_long e = sys(nr_execveat, shared().kept + 1, as(""), as(words + at), as(environment), at_empty_path);
     leaves_for_good(false);
     return e;
 }
