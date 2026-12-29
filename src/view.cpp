@@ -26,6 +26,7 @@
 // shares with its starter (TIOCSTI): its caller would read it as typed.
 #include "view.h"
 #include "lent.h"
+#include "refused.h"
 #include "unit.h"
 #include <openkal/process.h>
 
@@ -413,7 +414,7 @@ trial attempted(bool by_the_helper) {
     static constexpr okl_long bytes = 16384;
     const okl_long stack = okl::mmap(0, bytes, okl::prot_read | okl::prot_write, okl::map_private | okl::map_anonymous, -1, 0);
     if (failed(stack)) return no_mount;
-    okl::ksigset every = ~okl::ksigset{0}, mask = 0;
+    okl::ksigset every = okl::refused::every_other, mask = 0;
     sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, as(&every), as(&mask), sizeof every);
     // No signal at its end: a caller that handles its children's does not see this one.
     const okl_long child = okl::clone_on_stack(&attempt_and_end, reinterpret_cast<char*>(stack) + bytes, kShareMemory | kWaitForStart, by_the_helper ? &g_yes : nullptr);

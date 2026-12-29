@@ -215,6 +215,21 @@ extern "C" int main(int, char**, char**) {
         kal_exec_free(code, sizeof answer_code);
     }
     check(ran, "published instructions run");
+
+    // A CALL THE SYSTEM REFUSES BY A SIGNAL is answered as one it does not have (src/refused.cpp), where a filter
+    // can be asked for: qemu's translator has none. The last thing here, since a filter stays.
+    struct { okl_u32 a[2]; } const filter[] = {
+        { { 0x20u, 0 } },                                                             // the number of the call
+        { { 0x15u | 1u << 24, static_cast<okl_u32>(okl::nr_mseal) } },                // another: over the next
+        { { 0x06u, 0x00030000u } },                                                   // SIGSYS
+        { { 0x06u, 0x7fff0000u } },                                                   // it is let through
+    };
+    struct { unsigned short count; const void* first; } const program{ 4, filter };
+    okl::sys(okl::nr_prctl, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0, 0, 0);
+    if (okl::failed(okl::sys(okl::nr_seccomp, 1 /* SET_MODE_FILTER */, 0, reinterpret_cast<okl_long>(&program))))
+        say("  skip a refused call: no filter is to be had here\n");
+    else
+        check(okl::sys(okl::nr_mseal, 0, 0, 0) == -okl::e_nosys, "a call that is refused by a signal is one it does not have");
     say(failures ? "FAILED\n" : "all held\n");
     return failures;
 }
