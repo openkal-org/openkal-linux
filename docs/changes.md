@@ -26,6 +26,10 @@ caller's at `/`, without `KAL_SPAWN_CONFINE`. The program finds its grants, `/de
 **The files of the network may lie elsewhere than in `/etc`** (`KAL_ETC`): on a system that keeps no name server in a file, as
 Android, whoever starts a program says which directory has them ([design notes](design.md#what-a-program-reads-of-the-network)).
 
+**A program begins with no signal held.** It had the mask of its caller, who had it of theirs: an application of Android holds
+`SIGUSR1` in all it starts, and a shell there never heard its own trap. Nothing above this interface can hold a signal or
+release one, so a mask that was passed on was nobody's choice.
+
 Corrected: a unit listed one program too many for a moment, while a program in it found out how names are given
 to others. The trial is of a group of its own now.
 

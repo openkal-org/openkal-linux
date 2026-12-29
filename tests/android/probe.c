@@ -2,7 +2,7 @@
  * (seccomp), from the one place it may execute files of. `adb shell' and `run-as' are held to neither in the same way.
  *
  * Its directory has `steps': a line is a command, its words parted by tabs. The first is a program of the package, `x' for `libx.so';
- * `@' in a word is that directory. What they say goes into `said', each ends with `-> <status>', and `done' is there at last.
+ * a `<NAME>=<value>' before it is its environment's; `@' in a word is that directory. What they say goes into `said', each ends with `-> <status>', and `done' is there at last.
  */
 #include <android/native_activity.h>
 #include <dlfcn.h>
@@ -41,13 +41,16 @@ static void* steps(void* none) {
         char* rest = NULL;
         for (char* one = strtok_r(line, "\t", &rest); one != NULL && n < 255; one = strtok_r(NULL, "\t", &rest)) words[n++] = word(one);
         if (n == 0) continue;
-        snprintf(program, sizeof program, "%s/lib%s.so", programs, words[0]);
+        int at = 0;
+        while (at + 1 < n && strchr(words[at], '=') != NULL) ++at;
+        snprintf(program, sizeof program, "%s/lib%s.so", programs, words[at]);
         const pid_t child = fork();
         if (child == 0) {
             dup2(open("/dev/null", O_RDONLY), 0);
             dup2(said, 1), dup2(said, 2);
             setenv("HOME", files, 1), setenv("TMPDIR", files, 1);
-            execv(program, words);
+            for (int k = 0; k < at; ++k) putenv(words[k]);
+            execv(program, words + at);
             dprintf(2, "%s: %s\n", program, strerror(errno));
             _exit(126);
         }

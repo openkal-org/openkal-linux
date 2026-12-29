@@ -45,7 +45,7 @@ struct order {
     okl_u32 work_name, program_name;   // what the caller finds them as
     okl_u32 loader;        // the program that runs images: its name
     okl_u32 count;
-    okl_u64 mask;          // the signals held in the caller
+    okl_u64 mask;          // the signals the program begins with held: none (0.28.14; what the caller held, before)
     shown   grants[kMaxGrants];
 
     const char* text(okl_u32 at) const { return reinterpret_cast<const char*>(this) + at; }

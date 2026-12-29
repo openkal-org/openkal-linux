@@ -828,8 +828,7 @@ okl_long settle(okl_u32 flags, int report, okl_long caller, okl_u64 mask) {
     // is: a filter that could not be installed is a start that failed.
     if (flags & offline) if (const okl_long why = ::hold_off_the_network()) return why;
 
-    // The caller's mask, which the program is started with, once nothing of
-    // the caller's can be entered here any more (start_image).
+    // What the program begins with held (view.h), once nothing of the caller's can be entered here any more (start_image).
     const ksigset held = mask;
     sys(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&held), 0, sizeof held);
     return 0;
@@ -853,7 +852,6 @@ struct start_plan {
     const char*            resolved;
     bool                   named, use_name;
     okl_long               join, mine;
-    const okl::ksigset*    mask;
     const conveyance*      carry;      // 0.23: the records placed after the grants
     bool                   confine;    // 0.23: held to the grants by Landlock
     const okl_u32*         grant_rights;
@@ -1010,7 +1008,7 @@ int start_image(void* arg) {
         o.work = static_cast<int>(work);
         o.report = report.fd[1];
         o.flags |= last;
-        o.mask = *plan.mask;
+        o.mask = 0;
         for (kal_uintptr i = 0; i < how->grant_count; ++i) o.grants[i].directory = static_cast<int>(3 + i);
         if (okl::view::by_helper()) okl::view::enter_by_helper(o, args.slots, envs.slots);
         okl::view::enter(o, args.slots, envs.slots, plan.stack);
@@ -1037,7 +1035,7 @@ int start_image(void* arg) {
     // program without it.
     if (plan.confine) must(confine_to(plan.grant_rights, how->grant_count, static_cast<int>(base), program));
 
-    must(okl::view::settle(last, report.fd[1], plan.mine, *plan.mask));
+    must(okl::view::settle(last, report.fd[1], plan.mine, 0));
 
     // WHAT THE STARTED PROGRAM KEEPS IS A DESCRIPTOR FOR THE PROGRAM, NOT
     // FOR THE DIRECTORY IT WAS FOUND IN, AND WITHOUT A DESCRIPTOR AT ALL A
@@ -1453,8 +1451,8 @@ int kal_process_spawn(const kal_spawn* how,
     //
     // Every request is held until the image is replaced. A handler of this
     // program run in the image would run in this program's memory; so the image
-    // sets every handler to the default first, and only then takes the mask the
-    // caller had (start_image).
+    // sets every handler to the default first, and only then holds nothing any
+    // more (start_image).
     okl::ksigset every = okl::refused::every_other, caller_mask = 0;
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&every),
              reinterpret_cast<okl_long>(&caller_mask), sizeof every);
@@ -1462,7 +1460,7 @@ int kal_process_spawn(const kal_spawn* how,
                        | (bind ? okl::view::bound : 0u) | (no_network ? okl::view::offline : 0u)
                        | (okl::g_pipe_started_ignored || okl::lent() ? 0u : okl::view::pipes);
     const start_plan plan{ how, found.name, unled, granted, static_cast<int>(found.dir), w, in, ou, er, &args, &envs, &report, resolved,
-                           named, use_name, join, mine, &caller_mask,
+                           named, use_name, join, mine,
                            &carry, confine, grant_rights, foreground,
                            okl::sys(okl::nr_getpgid, 0), last, keep ? &forming : nullptr, into,
                            view.order, view.stack };
