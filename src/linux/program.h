@@ -1,0 +1,56 @@
+// A LINUX PROGRAM THAT FINDS NAMES OF ITS OWN WHERE THE KERNEL GIVES IT NONE.
+//
+// A start that grants names has them from a namespace (view.h). Android lets no application make one, and lets it
+// start no file of its own. There the program is mapped here, as the kernel would have, and what it asks of the
+// kernel by a name is answered here:
+//
+//   names.cpp   a name of the program's becomes one outside
+//   calls.cpp   the calls that carry a name, and those that would end this arrangement
+//   caught.cpp  how such a call comes here: a filter turns it into a signal
+//   load.cpp    a program is started by another one, and laid out in this image
+//   begin.cpp   the first program of a start
+//
+// IT IS NO BOUNDARY. The program shares its memory with this and could jump into it. A start therefore claims that
+// names are found, and does not claim that nothing else is.
+//
+// THIS IMAGE LIES AT A PLACE OF ITS OWN (`kPlace'), by which the filter knows its calls: whoever is linked with it is laid there
+// (`--image-base'), and has this elsewhere not (`available'). No program is there by itself, and the compilers' checkers (address,
+// memory, thread) have it as a program's: what lies outside of a program's places is taken by them.
+#pragma once
+#include "names.h"
+
+namespace okl::view { struct order; }
+
+namespace okl::lnx {
+
+#if defined(__x86_64__)
+inline constexpr okl_uptr kPlace = 0x550000000000;
+#else
+inline constexpr okl_uptr kPlace = 0x400000000;     // a phone's programs have 512 GiB
+#endif
+
+// This image is to take a program's place where its environment begins with `kRole<descriptor> <number> <program>'. Its arguments are the
+// program's own, for the kernel shows them to others from where they lie. nullptr: it is not.
+inline constexpr char kRole[] = "openkal-linux-program=";
+const char* role(char** envp);
+[[noreturn]] void run(long* stack, const char* told);
+
+// Starts `name' with this image, in the place of whoever calls: what `execve' does. It returns where that did not go.
+okl_long start(const char* name, char* const* argv, char* const* envp);
+
+// Whether this kernel lets a program answer its own calls. And the first program of a start (view.h).
+bool available();
+[[noreturn]] void begin(const view::order& o, char** argv, char** envp);
+
+// Answers call `n' with its six arguments. `mask': the program's held signals where a signal brought the call here;
+// nullptr: the kernel has them.
+okl_long answer(okl_long n, okl_long* x, ksigset* mask);
+
+// The calls that come here from now on, in this program and all it starts: `kept' is not to be closed. Once for a
+// start; `listen' in each image.
+okl_long hold(int kept);
+void     listen();
+// This image's memory for the answer that ends in another image is free again when that is there.
+void     leaves_for_good(bool does);
+
+}  // namespace okl::lnx

@@ -25,6 +25,9 @@
 #include "view.h"
 #include "first.h"
 #include "refused.h"
+#if defined(OKL_LINUX_PROGRAMS)
+#include "linux/program.h"
+#endif
 #include <openkal/memory.h>
 #include <openkal/abort.h>
 
@@ -143,6 +146,10 @@ extern "C" [[noreturn]] void __okl_start_c(long* sp) {
     // Started under the helper's name it is the helper, and not the program it was
     // linked for (view.h).
     if (argc > 1 && okl::equal(argv[0], "openkal-start")) okl::view::help(argv, envp);
+
+#if defined(OKL_LINUX_PROGRAMS)
+    if (const char* const told = okl::lnx::role(envp)) okl::lnx::run(sp, told);
+#endif
 
     // Started as a machine's first program it is that, and the program it was linked for only when it is
     // started again (first.cpp).

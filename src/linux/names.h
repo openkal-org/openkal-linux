@@ -1,0 +1,56 @@
+// THE NAMES A LINUX PROGRAM USES, WHERE THE KERNEL CANNOT GIVE IT NAMES OF ITS OWN (program.h).
+//
+// The program is given directories, each at a name. A name it uses is one of what it finds; where that lies
+// outside is worked out here, and the kernel is asked with the name outside.
+#pragma once
+#include "../sys.h"
+
+namespace okl::lnx {
+
+inline constexpr okl_uptr kName = 4096;      // PATH_MAX
+inline constexpr okl_uptr kGrants = 64;
+
+// WHAT ALL PROGRAMS OF ONE START SHARE: what they find, and how often something they found became another thing.
+// It lies in a file with no name, whose descriptor `kept' every program of the start holds; a program that is
+// started in turn finds it there.
+struct grant {
+    okl_u32 name, n;         // as the program finds it, without the last `/': the root is empty
+    okl_u32 source, m;       // where it is outside, likewise
+    okl_u32 read_only;
+};
+struct book {
+    okl_u32 size, version;
+    okl_u32 links;           // counted up where a name may have become a link (`changed')
+    int     kept;
+    okl_u32 held;            // whether the filter is on
+    okl_u32 count;
+    grant   all[kGrants];
+    const char* text(okl_u32 at) const { return reinterpret_cast<const char*>(this) + at; }
+};
+inline constexpr okl_u32 kVersion = 1;
+
+void use(book* b);
+char* own_name();                            // of the program that runs here, as it finds it: kName, for `find' to write
+book& shared();
+
+// What a call does with a link that its name ends in.
+enum class last { followed, kept };
+
+// A name outside, and, where `found' has room for it (kName), the program's own for it, in which nothing is a link.
+struct place {
+    char     at[kName];
+    okl_uptr n;
+    bool     read_only;
+    char*    found = nullptr;
+};
+// Where the program's `name' is, beneath a directory (a descriptor, or AT_FDCWD); an error's number where it is
+// not among what the program finds. A name that is there may be of nothing: the kernel says so.
+okl_long find(okl_long beneath, const char* name, last how, place& out);
+
+// The name the program finds something at that is `outside'; -ENOENT: at none. The length without the zero.
+okl_long told(const char* outside, char* name, okl_uptr room);
+
+// A link was made, or something that is no plain file was moved: what was no link may be one.
+void changed();
+
+}  // namespace okl::lnx

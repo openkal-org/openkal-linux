@@ -28,6 +28,9 @@
 #include "lent.h"
 #include "refused.h"
 #include "unit.h"
+#if defined(OKL_LINUX_PROGRAMS)
+#include "linux/program.h"
+#endif
 #include <openkal/process.h>
 
 namespace {
@@ -310,22 +313,6 @@ void hold_off_the_input() {
     sys(okl::nr_seccomp, 1 /* SET_MODE_FILTER */, 0, as(&program));
 }
 
-// The digits of the number a value was written for (process.cpp, `vector::stamp').
-void stamp(char** envp) {
-    static constexpr const char* key[] = { "KAL_PREOPENS=", "KAL_GRANT_RIGHTS=" };
-    for (char** e = envp; *e; ++e) {
-        for (const char* k : key) {
-            const char* rest = *e;
-            const char* s = k;
-            while (*s && *rest == *s) { ++rest; ++s; }
-            if (*s) continue;
-            okl_long v = sys(okl::nr_getpid);
-            char* d = *e + (rest - *e);
-            for (int i = 9; i >= 0; --i) { d[i] = static_cast<char>('0' + v % 10); v /= 10; }
-        }
-    }
-}
-
 // The program's own image: the names take its place, and it becomes the program.
 int become(void* arg) {
     making& m = *static_cast<making*>(arg);
@@ -428,7 +415,7 @@ trial attempted(bool by_the_helper) {
     return status == 0 ? a_mount : status == no_overlay << 8 ? no_overlay : no_mount;
 }
 
-enum way : int { not_asked = 0, no_way = 1, own_way = 2, helped = 3 };
+enum way : int { not_asked = 0, no_way = 1, own_way = 2, helped = 3, mapped = 4 /* linux/program.h */ };
 
 // HOW, WITHOUT TRYING WHERE A SETTING SAYS IT: a program that only asks what this
 // implementation can do reads two or three small files, once.
@@ -451,6 +438,9 @@ way chosen() {
         else k = (!restricted && !filtered) || attempted(false) != no_mount ? own_way : no_way;
     }
     if (k == no_way && !failed(sys(okl::nr_faccessat, okl::at_fdcwd, as(kHelper), 1 /* X_OK */)) && attempted(true) != no_mount) k = helped;
+#if defined(OKL_LINUX_PROGRAMS)
+    if (k == no_way && okl::lnx::available()) k = mapped;
+#endif
     __atomic_store_n(&known, k, __ATOMIC_RELEASE);
     return static_cast<way>(k);
 }
@@ -541,6 +531,7 @@ okl_long copy_of(const char* name, okl_long flags) {
 
 okl_u32 available() {
     const way w = chosen();
+    if (w == mapped) return names;
     if (w != own_way && w != helped) return 0;
     // From Linux 6.7 a list of program formats is a user namespace's own.
     return names | confine | network | (kernel_from(6, 7) ? images : 0u);
@@ -589,7 +580,25 @@ okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long in
     return one("gid_map", inside_group, group);
 }
 
+void stamp(char** envp) {
+    static constexpr const char* key[] = { "KAL_PREOPENS=", "KAL_GRANT_RIGHTS=" };
+    for (char** e = envp; *e; ++e) {
+        for (const char* k : key) {
+            const char* rest = *e;
+            const char* s = k;
+            while (*s && *rest == *s) { ++rest; ++s; }
+            if (*s) continue;
+            okl_long v = sys(nr_getpid);
+            char* d = *e + (rest - *e);
+            for (int i = 9; i >= 0; --i) { d[i] = static_cast<char>('0' + v % 10); v /= 10; }
+        }
+    }
+}
+
 [[noreturn]] void enter(order& o, char** argv, char** envp, char* stack) {
+#if defined(OKL_LINUX_PROGRAMS)
+    if (chosen() == mapped) lnx::begin(o, argv, envp);
+#endif
     making m{ o, argv, envp, stack, sys(nr_geteuid), sys(nr_getegid), {}, -1, -1 };
     m.self = openat(at_fdcwd, as("/proc/self"), o_path | o_directory | o_cloexec);
     m.must(m.self);

@@ -100,10 +100,10 @@ flags = [
                                  "-fno-asynchronous-unwind-tables"] },
 ]
 
-# tests/arch/ is built standalone for i386 and riscv64 by tools/arch-check.sh, with the C library
+# tests/linux/ has what tools/linux-programs.sh builds. tests/arch/ is built standalone for i386 and riscv64 by tools/arch-check.sh, with the C library
 # facilities it supplies itself; the host's test programs are the others.
 [test]
-discover = ["tests/**/*.cpp", "!tests/arch/**"]
+discover = ["tests/**/*.cpp", "!tests/arch/**", "!tests/linux/**"]
 
 [features]
 default = []
@@ -124,6 +124,12 @@ default = []
 # implementation, and the consumer that knows which arrangement holds is the
 # one that declares it.
 standalone = { defines = ["OKL_STANDALONE"] }
+
+# Linux programs that find names of their own where the kernel gives no namespace (src/linux/program.h).
+#
+# For a loader: a program that is `standalone' and is laid at the place that file names (`--image-base').
+# x86_64 and aarch64.
+linux-programs = { defines = ["OKL_LINUX_PROGRAMS"] }
 
 # The tests are written with the mtest library (mcpp-community/mtest): each file
 # declares its cases, and a test that starts a copy of itself declares what the

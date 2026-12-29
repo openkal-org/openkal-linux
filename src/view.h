@@ -81,6 +81,8 @@ inline constexpr char kHelper[] = "/usr/local/libexec/openkal-start";
 // THE LAST STEPS OF A START, WHICH EVERY START TAKES (process.cpp): the unit's process group, the terminal,
 // the caller's end, the signals. `caller' is the caller's number where this image can see it, or 0.
 okl_long settle(okl_u32 flags, int report, okl_long caller, okl_u64 mask);
+// The digits of the number an environment's values were written for (process.cpp, `vector::stamp').
+void stamp(char** envp);
 
 // A directory whose changes are kept apart (apart.cpp): made in this image, which ends; the answer goes to
 // `report', a socket. And a detached copy of one, made where it is mounted: its descriptor.

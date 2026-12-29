@@ -1,0 +1,145 @@
+// A start with names, on a system that gives no namespaces (src/linux/program.h).
+//
+//     starter [--android <release>] [<name>=<directory>[:ro]]... -- <program> <arguments>...
+//
+// The program finds the directories at their names. `unshare' is refused first, as Android refuses it; with a release, everything
+// beside that release's list raises a signal.
+#include <openkal/abort.h>
+#include <openkal/env.h>
+#include <openkal/fs.h>
+#include <openkal/process.h>
+#include <openkal/stream.h>
+#include <asm/unistd.h>
+#include "../../src/sys.h"
+#include "../android_calls.h"
+
+namespace {
+
+using okl::sys;
+struct call { long number; unsigned releases; };
+constexpr int kReleases[] = { 10, 12, 14, 15, 16, 17 };
+
+void say(const char* s) { sys(okl::nr_write, 2, reinterpret_cast<okl_long>(s), static_cast<okl_long>(okl::length(s))); }
+[[noreturn]] void ends(const char* what, okl_long why) {
+    char b[512];
+    okl::text t(b, sizeof b);
+    t << "starter: " << what << " (" << static_cast<okl_u64>(why < 0 ? -why : why) << ")\n";
+    say(b);
+    sys(okl::nr_exit_group, 126);
+    for (;;) { }
+}
+
+struct step { unsigned short code; unsigned char yes, no; unsigned k; };
+void refuse(const step* at, unsigned short n) {
+    struct { unsigned short n; const step* at; } program{ n, at };
+    sys(okl::nr_prctl, 38, 1, 0, 0, 0);
+    if (const okl_long r = sys(okl::nr_prctl, 22, 2, reinterpret_cast<okl_long>(&program), 0, 0); okl::failed(r)) ends("the filter was refused", r);
+}
+
+constexpr call kCalls[] = {
+#define OF(name) { __NR_##name, 0x3f },
+    ANDROID_CALLS_ALL(OF)
+#undef OF
+#define OF(name, releases) { okl_number_##name, releases },
+#define okl_number_mseal 462
+#define okl_number_bpf __NR_bpf
+#define okl_number_clone3 435
+#define okl_number_close_range 436
+#define okl_number_epoll_pwait2 441
+#define okl_number_faccessat2 439
+#define okl_number_fchmodat2 452
+#define okl_number_landlock_create_ruleset 444
+#define okl_number_landlock_add_rule 445
+#define okl_number_landlock_restrict_self 446
+#define okl_number_openat2 437
+#define okl_number_pidfd_getfd 438
+#define okl_number_pidfd_open 434
+#define okl_number_pidfd_send_signal 424
+#define okl_number_process_madvise 440
+#define okl_number_statx __NR_statx
+#define okl_number_userfaultfd __NR_userfaultfd
+    ANDROID_CALLS_SOME(OF)
+#undef OF
+#if defined(__x86_64__)
+    // What arm64 never had, and an x86_64 application may ask.
+#define OF(name) { __NR_##name, 0x3f },
+    OF(open) OF(stat) OF(lstat) OF(access) OF(readlink) OF(creat) OF(rename) OF(mkdir) OF(rmdir) OF(link) OF(unlink) OF(symlink) OF(chmod)
+    OF(chown) OF(lchown) OF(utime) OF(utimes) OF(futimesat) OF(mknod) OF(poll) OF(select) OF(pipe) OF(dup2) OF(fork) OF(vfork) OF(arch_prctl)
+    OF(getpgrp) OF(epoll_wait) OF(epoll_create) OF(eventfd) OF(signalfd) OF(inotify_init) OF(getdents) OF(time) OF(alarm) OF(pause)
+#undef OF
+#endif
+};
+void hold_to(int release) {
+    unsigned bit = 0;
+    for (unsigned k = 0; k < 6; ++k) if (kReleases[k] == release) bit = 1u << k;
+    if (bit == 0) ends("no such release", release);
+    static step code[2 * sizeof kCalls / sizeof kCalls[0] + 2];
+    unsigned short n = 0;
+    code[n++] = { 0x20, 0, 0, 0 };
+    for (const auto& c : kCalls) {
+        if (!(c.releases & bit)) continue;
+        code[n++] = { 0x15, 0, 1, static_cast<unsigned>(c.number) };
+        code[n++] = { 0x06, 0, 0, 0x7fff0000 };
+    }
+    code[n++] = { 0x06, 0, 0, 0x00030000 };
+    refuse(code, n);
+}
+
+}  // namespace
+
+extern "C" int main(int argc, char** argv, char** envp) {
+    int i = 1;
+    static constexpr step no[] = { { 0x20, 0, 0, 0 }, { 0x15, 0, 1, static_cast<unsigned>(okl::nr_unshare) }, { 0x06, 0, 0, 0x00050001 }, { 0x06, 0, 0, 0x7fff0000 } };
+    refuse(no, 4);
+    if (i + 1 < argc && okl::equal(argv[i], "--android")) {
+        int release = 0;
+        for (const char* s = argv[i + 1]; *s; ++s) release = release * 10 + (*s - '0');
+        hold_to(release);
+        i += 2;
+    }
+    kal_dir root{};
+    bool found = false;
+    for (kal_uintptr k = 0; k < kal_fs_preopen_count() && !found; ++k) {
+        char n[8];
+        kal_uintptr l = 0;
+        found = kal_fs_preopen(k, &root, n, sizeof n, &l) == kal_ok && l == 1 && n[0] == '/';
+    }
+    if (!found) ends("the root is not to be had", 0);
+    static kal_preopen grants[32];
+    kal_uintptr count = 0;
+    const char* here = "/";
+    for (; i < argc && !okl::equal(argv[i], "--"); ++i) {
+        char* s = argv[i];
+        if (okl::equal(s, "-C")) { here = argv[++i]; continue; }
+        char* e = s;
+        while (*e && *e != '=') ++e;
+        if (!*e) ends(s, 0);
+        *e = 0;
+        char* d = e + 1;
+        kal_uintptr n = okl::length(d);
+        const bool only_read = n > 3 && okl::equal(d + n - 3, ":ro");
+        if (only_read) d[n -= 3] = 0;
+        kal_dir at = root;
+        if (n > 1) if (const int r = kal_fs_open_dir(root, d + 1, n - 1, &at); r != kal_ok) ends(d, r);
+        if (only_read) {
+            const kal_dir_rights less{ .self_size = sizeof less, .flags = KAL_DIR_READ_ONLY };
+            if (const int r = kal_fs_dir_attenuate(at, &less, &at); r != kal_ok) ends(d, r);
+        }
+        grants[count++] = kal_preopen{ at, s, okl::length(s) };
+    }
+    if (++i >= argc) ends("no program", 0);
+    kal_dir work = root;
+    if (here[1] != 0) if (const int r = kal_fs_open_dir(root, here + 1, okl::length(here) - 1, &work); r != kal_ok) ends(here, r);
+    static const char* words[256];
+    static kal_uintptr lengths[256], theirs[512];
+    kal_uintptr n = 0, m = 0;
+    for (int k = i; k < argc; ++k, ++n) words[n] = argv[k], lengths[n] = okl::length(argv[k]);
+    for (; envp[m] != nullptr; ++m) theirs[m] = okl::length(envp[m]);
+    kal_spawn how{ root, work, nullptr, grants, count, KAL_SPAWN_GRANT_NAMES };
+    kal_process p{};
+    if (const int r = kal_process_spawn(&how, argv[i] + 1, okl::length(argv[i]) - 1, words, lengths, n, const_cast<const char**>(envp), theirs, m, nullptr, &p); r != kal_ok) ends(argv[i], r);
+    int status = 0, ended = 0;
+    if (const int r = kal_process_wait(p, &status, &ended); r != kal_ok) ends("cannot wait", r);
+    if (ended != 0) ends("it was ended by the system", status);
+    return status;
+}
