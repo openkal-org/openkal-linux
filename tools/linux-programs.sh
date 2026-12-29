@@ -15,8 +15,8 @@ flags=(--target="$arch-linux-musl" -std=c++23 -O2 -g -ffreestanding -fno-excepti
        -DOKL_STANDALONE -DOKL_LINUX_PROGRAMS -D__OPENKAL__ -I"$spec" -Werror)
 # Where it lies is kPlace. A weak function that is not there is at 0, which no call from there reaches: it is asked for through a table.
 case "$arch" in
-    x86_64)  place=0x550000000000; flags+=(-fno-plt) ;;
-    aarch64) place=0x400000000;    flags+=(-mno-outline-atomics -ffixed-x28) ;;    # x28: src/linux/direct.cpp
+    x86_64)  place=0x550000000000; pages=16384; flags+=(-fno-plt) ;;    # pages: the largest a system may have, each part begins on one
+    aarch64) place=0x400000000;    pages=65536; flags+=(-mno-outline-atomics -ffixed-x28) ;;    # x28: src/linux/direct.cpp
     *)       echo "no such thing on $arch" >&2; exit 2 ;;
 esac
 made=()
@@ -33,4 +33,4 @@ wait
 # lld up to 18 makes a comparison with an address one with its lower half (x86_64; mcpp-community/mcpp#1027, UP-28): it is told to leave
 # such things as they are.
 # In two parts, for each is mapped at every start.
-"$llvm/ld.lld" -static -e _start --no-relax --no-rosegment -z norelro --image-base=$place -o "$into" "${made[@]}"
+"$llvm/ld.lld" -static -e _start --no-relax --no-rosegment -z norelro -z max-page-size=$pages --image-base=$place -o "$into" "${made[@]}"

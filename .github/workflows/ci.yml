@@ -720,6 +720,46 @@ jobs:
         run: STRICT=1 bash tests/linux/cost.sh "$RUNNER_TEMP/starter"
 
   # ---------------------------------------------------------------------------
+  # THE SAME ON ANDROID ITSELF, in the place of an application: its domain, its list of calls, the one directory it may execute files of
+  # (tests/android/). The programs are this runner's, unmodified; what they say of a day of work is what they say here.
+  android:
+    name: a day of work in an application (Android, API ${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 31, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - name: The emulator has the processors
+        run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: The compiler and the specification
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq > /dev/null; sudo apt-get install -y -qq clang-18 lld-18 > /dev/null
+          git clone --quiet https://github.com/openkal-org/openkal.git .spec
+      - name: The loader, the application, and what is done in it
+        run: |
+          set -euo pipefail
+          OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/linux-programs.sh "$RUNNER_TEMP/starter" /usr/lib/llvm-18/bin
+          bash tests/android/apk.sh "$RUNNER_TEMP/probe.apk" "starter=$RUNNER_TEMP/starter"
+          bash tests/android/day.steps.sh "$RUNNER_TEMP/starter" "$RUNNER_TEMP/day"
+          cat "$RUNNER_TEMP/day.expected"
+      - name: The day
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: DENIED="$RUNNER_TEMP/denied" bash tests/android/run.sh "$RUNNER_TEMP/probe.apk" "$RUNNER_TEMP/day" | tee "$RUNNER_TEMP/said"; adb exec-out run-as org.openkal.probe cat files/work/differs; cat "$RUNNER_TEMP/denied"
+      - name: It says there what it says here
+        run: diff "$RUNNER_TEMP/day.expected" "$RUNNER_TEMP/said"
+
+  # ---------------------------------------------------------------------------
   # EVERY JOB'S RUNS AS ONE REPORT (`mtest ci report`, the workflow run's group).
   report:
     name: tests (report)

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# run.sh <apk> <directory>: what the application of apk.sh says of the steps in that directory, on the one device adb has. The directory
+# becomes the application's own: `steps', and what they need. An archive in it, `<name>.tar', is unpacked there as <name>.
+set -euo pipefail
+apk="$1"; from="$2"; app=org.openkal.probe; there=/data/local/tmp/probe
+as() { adb shell run-as $app sh -c "'$1'"; }
+adb wait-for-device; adb uninstall $app > /dev/null 2>&1 || true
+adb install -r "$apk" > /dev/null; adb shell rm -rf $there; adb push "$from" $there > /dev/null; adb shell chmod -R a+rX $there
+as "mkdir -p files && rm -rf files/* && cp -R $there/* files/ && cd files && for a in *.tar; do [ -f \$a ] && mkdir -p \${a%.tar} && tar -xf \$a -C \${a%.tar} && rm \$a; done; true"
+adb logcat -c || true
+adb shell am start -W -n $app/android.app.NativeActivity > /dev/null
+for i in $(seq "${LIMIT:-300}"); do as '[ -f files/done ]' 2> /dev/null && break; sleep 1; done
+adb exec-out run-as $app cat files/said
+as '[ -f files/done ]' || { echo "it did not end"; adb logcat -d | grep -E "avc: |DEBUG|libc +:|probe" | tail -60; exit 1; }
+adb logcat -d | grep "avc: " | grep -E "$app|untrusted_app" | sort -u > "${DENIED:-/dev/null}" || true
