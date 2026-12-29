@@ -135,11 +135,19 @@ extern "C" int main(int argc, char** argv, char** envp) {
     kal_uintptr n = 0, m = 0;
     for (int k = i; k < argc; ++k, ++n) words[n] = argv[k], lengths[n] = okl::length(argv[k]);
     for (; envp[m] != nullptr; ++m) theirs[m] = okl::length(envp[m]);
-    // The program is one of the root it is given, where there is one: this system may have none of that name.
-    const kal_dir from = count != 0 && grants[0].len == 1 && grants[0].name[0] == '/' ? grants[0].dir : root;
+    // The program is what its name finds there, in the grant of the longest name that holds it: this system may have none of that name.
+    const char* program = argv[i] + 1;
+    kal_dir from = root;
+    kal_uintptr longest = 0;
+    for (kal_uintptr k = 0; k < count; ++k) {
+        const kal_uintptr l = grants[k].len == 1 ? 0 : grants[k].len;
+        bool holds = l >= longest;
+        for (kal_uintptr c = 0; c < l && holds; ++c) holds = argv[i][c] == grants[k].name[c];
+        if (holds && argv[i][l] == '/') from = grants[k].dir, longest = l, program = argv[i] + l + 1;
+    }
     kal_spawn how{ from, work, nullptr, grants, count, KAL_SPAWN_GRANT_NAMES };
     kal_process p{};
-    if (const int r = kal_process_spawn(&how, argv[i] + 1, okl::length(argv[i]) - 1, words, lengths, n, const_cast<const char**>(envp), theirs, m, nullptr, &p); r != kal_ok) ends(argv[i], r);
+    if (const int r = kal_process_spawn(&how, program, okl::length(program), words, lengths, n, const_cast<const char**>(envp), theirs, m, nullptr, &p); r != kal_ok) ends(argv[i], r);
     int status = 0, ended = 0;
     if (const int r = kal_process_wait(p, &status, &ended); r != kal_ok) ends("cannot wait", r);
     if (ended != 0) ends("it was ended by the system", status);
