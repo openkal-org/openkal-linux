@@ -5,7 +5,7 @@ set -euo pipefail
 apk="$1"; from="$2"; app=org.openkal.probe; there=/data/local/tmp/probe
 as() { adb shell run-as $app sh -c "'$1'"; }
 adb wait-for-device; adb uninstall $app > /dev/null 2>&1 || true
-adb install -r "$apk" > /dev/null; adb shell rm -rf $there; adb push "$from" $there > /dev/null; adb shell chmod -R a+rX $there
+adb install --no-incremental -r "$apk" > /dev/null; adb shell rm -rf $there; adb push "$from" $there > /dev/null; adb shell chmod -R a+rX $there
 as "mkdir -p files && rm -rf files/* && cp -R $there/* files/ && cd files && for a in *.tar; do [ -f \$a ] && mkdir -p \${a%.tar} && tar -xf \$a -C \${a%.tar} 2> /dev/null; rm -f \$a; done; true"
 adb logcat -c || true
 adb shell am start -W -n $app/android.app.NativeActivity > /dev/null
