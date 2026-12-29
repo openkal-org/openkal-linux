@@ -31,10 +31,37 @@ bool is_ours(const header& h, okl_long read) {
     return read >= static_cast<okl_long>(sizeof h) && h.mark[0] == 0x7f && h.mark[1] == 'E' && h.mark[2] == 'L' && h.mark[3] == 'F' && h.mark[4] == 2
         && h.machine == kMachine && (h.type == kFixed || h.type == kAnywhere) && h.part_size == sizeof(part) && h.part_count != 0 && h.part_count <= kParts;
 }
+constexpr okl_long kNoWait = 04000;    // O_NONBLOCK: a pipe with a name is no program, and is not waited for
+// Asked with `not a link' at once; what is one is gone through then.
 okl_long opened(const char* name, place& p) {
+    if (const okl_long r = find(at_fdcwd, name, last::kept, p); failed(r)) return r;
+    if (const okl_long f = openat(at_fdcwd, as(p.at), o_rdonly | o_nofollow | o_cloexec | kNoWait); f != -e_loop) return f;
     if (const okl_long r = find(at_fdcwd, name, last::followed, p); failed(r)) return r;
-    return openat(at_fdcwd, as(p.at), o_rdonly | o_cloexec);
+    return openat(at_fdcwd, as(p.at), o_rdonly | o_cloexec | kNoWait);
 }
+
+// The beginning of a program's file, in which its parts are told as a rule: what is asked for with one call.
+struct beginning {
+    alignas(8) char at[1024];
+    okl_uptr        n = 0;
+    part            all[kParts];
+    const header& head() const { return *reinterpret_cast<const header*>(at); }
+    // Its parts; nullptr: it is no program of this machine.
+    const part* parts(okl_long f) {
+        const header& h = head();
+        if (!is_ours(h, static_cast<okl_long>(n))) return nullptr;
+        const okl_uptr bytes = h.part_count * sizeof(part);
+        if (h.parts % alignof(part) == 0 && h.parts + bytes <= n) return reinterpret_cast<const part*>(at + h.parts);
+        return sys(nr_pread64, f, as(all), static_cast<okl_long>(bytes), static_cast<okl_long>(h.parts)) == static_cast<okl_long>(bytes) ? all : nullptr;
+    }
+    okl_long read(okl_long f) {
+        const okl_long k = sys(nr_pread64, f, as(at), sizeof at - 1, 0);
+        if (failed(k)) return k;
+        n = static_cast<okl_uptr>(k);
+        at[n] = 0;
+        return k;
+    }
+};
 
 [[noreturn]] void ends(const char* what, const char* name) {
     char b[kName + 128];
@@ -45,23 +72,20 @@ okl_long opened(const char* name, place& p) {
     for (;;) { }
 }
 
-struct laid { okl_uptr moved, entry, parts; okl_long count; char interpreter[kName]; place where; };
+okl_uptr g_page = 4096;
+struct laid { okl_uptr moved, entry, parts; okl_long count; bool interpreted; };
 
-void lay(const char* name, okl_uptr page, laid& out) {
-    const okl_long f = opened(name, out.where);
-    if (failed(f)) ends("cannot be opened", name);
-    header h;
-    if (!is_ours(h, sys(nr_pread64, f, as(&h), sizeof h, 0))) ends("is no program of this machine", name);
-    part all[kParts];
-    if (sys(nr_pread64, f, as(all), static_cast<okl_long>(h.part_count * sizeof(part)), static_cast<okl_long>(h.parts)) != static_cast<okl_long>(h.part_count * sizeof(part))) ends("is cut short", name);
+void lay(okl_long f, const char* name, laid& out) {
+    const okl_uptr page = g_page;
+    beginning b;
+    const part* const all = failed(b.read(f)) ? nullptr : b.parts(f);
+    if (all == nullptr) ends("is no program of this machine", name);
+    const header& h = b.head();
     okl_u64 low = ~okl_u64{0}, high = 0, align = page;
-    out.interpreter[0] = 0;
+    out.interpreted = false;
     for (int i = 0; i < h.part_count; ++i) {
         const part& p = all[i];
-        if (p.type == kInterpreter && p.in_file < kName) {
-            const okl_long r = sys(nr_pread64, f, as(out.interpreter), static_cast<okl_long>(p.in_file), static_cast<okl_long>(p.offset));
-            out.interpreter[failed(r) ? 0 : r] = 0;
-        }
+        if (p.type == kInterpreter) out.interpreted = true;
         if (p.type != kLoaded) continue;
         if (p.at < low) low = p.at;
         if (p.at + p.in_memory > high) high = p.at + p.in_memory;
@@ -110,35 +134,36 @@ void lay(const char* name, okl_uptr page, laid& out) {
 
 namespace {
 
-// Whether `name' is a program that can be started: 0, 1 where another one reads it (its first bytes are then in `head'), or an error.
-okl_long looked_at(const char* name, char (&head)[256]) {
+// A program that can be started: it, and what lays it out, opened. This is all asked for now: afterwards there is nobody left to be told.
+struct files {
+    okl_long program = -1, reader = -1;
+    ~files() { if (program >= 0) sys(nr_close, program); if (reader >= 0) sys(nr_close, reader); }
+};
+// 0; 1 where another one reads it, and its first bytes are in `b' then; or an error. `found': its name, in which nothing is a link.
+okl_long looked_at(const char* name, beginning& b, files& f, char* found) {
     place p;
-    const okl_long f = opened(name, p);
-    if (failed(f)) return f;
-    struct closed { okl_long f; ~closed() { sys(nr_close, f); } } _{ f };
+    p.found = found;
+    f.program = opened(name, p);
+    if (failed(f.program)) return f.program;
     kstat st{};
-    if (const okl_long r = fstat(f, &st); failed(r)) return r;
-    if ((st.mode & 0170000) != 0100000 || failed(sys(nr_faccessat, at_fdcwd, as(p.at), 1 /* X_OK */))) return -e_acces;
-    const okl_long k = sys(nr_pread64, f, as(head), sizeof head - 1, 0);
-    if (failed(k)) return k;
-    head[k] = 0;
-    if (k > 2 && head[0] == '#' && head[1] == '!') return 1;
-    header h;
-    if (static_cast<okl_uptr>(k) < sizeof h) return -e_noexec;
-    copy(&h, head, sizeof h);
-    if (!is_ours(h, k)) return -e_noexec;
-    // What lays it out is asked for now: afterwards there is nobody left to be told.
-    part all[kParts];
-    const okl_uptr bytes = h.part_count * sizeof(part);
-    if (sys(nr_pread64, f, as(all), static_cast<okl_long>(bytes), static_cast<okl_long>(h.parts)) != static_cast<okl_long>(bytes)) return -e_noexec;
-    for (int i = 0; i < h.part_count; ++i) {
-        if (all[i].type != kInterpreter || all[i].in_file >= kName) continue;
-        char loader[kName];
-        const okl_long n = sys(nr_pread64, f, as(loader), static_cast<okl_long>(all[i].in_file), static_cast<okl_long>(all[i].offset));
-        if (failed(n)) return n;
-        loader[n] = 0;
-        if (const okl_long r = find(at_fdcwd, loader, last::followed, p); failed(r)) return r;
-        if (const okl_long r = sys(nr_faccessat, at_fdcwd, as(p.at), 4 /* R_OK */); failed(r)) return r;
+    if (const okl_long r = fstat(f.program, &st); failed(r)) return r;
+    if ((st.mode & 0170000) != 0100000) return -e_acces;
+    if ((st.mode & 0111) != 0111 && failed(sys(nr_faccessat, at_fdcwd, as(p.at), 1 /* X_OK */))) return -e_acces;
+    if (const okl_long k = b.read(f.program); failed(k)) return k;
+    if (b.n > 2 && b.at[0] == '#' && b.at[1] == '!') return b.at[255] = 0, 1;    // as much of the line as the kernel reads
+    const part* const all = b.parts(f.program);
+    if (all == nullptr) return -e_noexec;
+    for (int i = 0; i < b.head().part_count; ++i) {
+        const part& it = all[i];
+        if (it.type != kInterpreter) continue;
+        char loader[256];
+        if (it.in_file >= sizeof loader) return -e_nametoolong;
+        if (it.offset + it.in_file <= b.n) copy(loader, b.at + it.offset, it.in_file);
+        else if (const okl_long n = sys(nr_pread64, f.program, as(loader), static_cast<okl_long>(it.in_file), static_cast<okl_long>(it.offset)); failed(n)) return n;
+        loader[it.in_file] = 0;
+        p.found = nullptr;
+        f.reader = opened(loader, p);
+        return failed(f.reader) ? f.reader : 0;
     }
     return 0;
 }
@@ -166,16 +191,22 @@ bool parted(char* line, const char*& name, const char*& with) {
 
 okl_long start(const char* name, char* const* argv, char* const* envp) {
     constexpr int kDeep = 4;
-    okl_uptr count = 0;
+    okl_uptr count = 0, many = 0;
     while (argv != nullptr && argv[count] != nullptr) ++count;
-    okl_uptr many = 0;
     while (envp != nullptr && envp[many] != nullptr) ++many;
     // For each program that reads another its name and what it is told; the program's own; its environment, with a value for this image.
     const okl_uptr room = 2 * kDeep + 1 + count + 1 + 1 + many + 1;
-    const okl_long r = mmap(0, static_cast<okl_long>(room * sizeof(char*)), prot_read | prot_write, map_private | map_anonymous, -1, 0);
-    if (failed(r)) return r;
-    const char** const words = reinterpret_cast<const char**>(r);
-    const auto back = [&](okl_long why) { sys(nr_munmap, r, static_cast<okl_long>(room * sizeof(char*))); return why; };
+    const char* few[512];
+    const char** words = few;
+    if (room > sizeof few / sizeof few[0]) {
+        const okl_long r = mmap(0, static_cast<okl_long>(room * sizeof(char*)), prot_read | prot_write, map_private | map_anonymous, -1, 0);
+        if (failed(r)) return r;
+        words = reinterpret_cast<const char**>(r);
+    }
+    struct given_back {
+        const char** words; const char** few; okl_uptr bytes;
+        ~given_back() { if (words != few) sys(nr_munmap, as(words), static_cast<okl_long>(bytes)); }
+    } _{ words, few, room * sizeof(char*) };
 
     // Written from the end: whoever reads a program comes before it.
     okl_uptr at = room - many - 3;
@@ -185,44 +216,41 @@ okl_long start(const char* name, char* const* argv, char* const* envp) {
     environment[many + 1] = nullptr;
     for (okl_uptr i = count; i-- > 1;) words[--at] = argv[i];
     words[--at] = count > 0 ? argv[0] : "";
-    char heads[kDeep + 1][256], full[kName];
-    const char* program = name;
     const okl_uptr own = at;    // where the name of what was asked for is
+    char lines[kDeep][256], found[kName];
+    const char* program = name;
+    files f;
     for (int deep = 0;; ++deep) {
-        const okl_long k = looked_at(program, heads[deep]);
-        if (failed(k)) return back(k);
+        beginning b;
+        const okl_long k = looked_at(program, b, f, found);
+        if (failed(k)) return k;
         if (k == 0) break;
-        if (deep == kDeep) return back(-e_loop);
+        if (deep == kDeep) return -e_loop;
         const char* with;
         words[at] = program;
-        if (!parted(heads[deep], program, with)) return back(-e_noexec);
+        copy(lines[deep], b.at, sizeof lines[deep]);
+        if (!parted(lines[deep], program, with)) return -e_noexec;
         if (*with != 0) words[--at] = with;
         words[--at] = program;
+        sys(nr_close, f.program);
+        f.program = -1;
     }
-    // Where it is from the root: it asks after itself later, from another directory.
-    if (program[0] != '/') {
-        char outside[kName];
-        if (const okl_long c = sys(nr_getcwd, as(outside), sizeof outside); failed(c)) return back(c);
-        text t(full, sizeof full);
-        const okl_long c = told(outside, full, sizeof full);
-        if (failed(c)) return back(c);
-        t.n = static_cast<okl_uptr>(c);
-        if (t.n > 1) t << "/";
-        t << program;
-        if (!t.ok) return back(-e_nametoolong);
-        program = full;
-    }
-    char mine[kName + 64];
+    // It is told which files these are, and two names of the program: the one it was asked for by, and its file's, where that is another.
+    char mine[2 * kName + 128];
     text m(mine, sizeof mine);
-    m << kRole << static_cast<okl_u64>(shared().kept) << " " << static_cast<okl_u64>(own - at) << " " << program;
-    if (!m.ok) return back(-e_nametoolong);
+    const bool whole = program[0] == '/';
+    m << kRole << static_cast<okl_u64>(shared().kept) << " " << static_cast<okl_u64>(own - at) << " " << static_cast<okl_u64>(f.program) << " "
+      << static_cast<okl_u64>(f.reader >= 0 ? f.reader + 1 : 0) << " " << static_cast<okl_u64>(whole ? length(program) : 0) << " " << (whole ? program : "") << found;
+    if (!m.ok) return -e_nametoolong;
     environment[0] = mine;
+    sys(nr_fcntl, f.program, f_setfd, 0);
+    if (f.reader >= 0) sys(nr_fcntl, f.reader, f_setfd, 0);
     // A program may have had every descriptor closed at its next start.
     sys(nr_fcntl, shared().kept, f_setfd, 0);
     leaves_for_good(true);
     const okl_long e = sys(nr_execve, as("/proc/self/exe"), as(words + at), as(environment));
     leaves_for_good(false);
-    return back(e);
+    return e;
 }
 
 namespace {
@@ -238,6 +266,15 @@ struct pair { okl_ulong kind, value; };
 }
 }  // namespace
 
+namespace {
+bool equal_to(const char* s, okl_uptr n, const char* t) {
+    for (okl_uptr i = 0; i < n; ++i) if (s[i] != t[i]) return false;
+    return t[n] == 0;
+}
+}  // namespace
+
+okl_uptr page_size() { return g_page; }
+
 const char* role(char** envp) {
     const char* s = envp[0];
     for (const char* r = kRole; s != nullptr && *r != 0; ++r, ++s) if (*r != *s) return nullptr;
@@ -246,21 +283,25 @@ const char* role(char** envp) {
 
 void run(long* stack, const char* told) {
     char** const envp = reinterpret_cast<char**>(stack + 1) + stack[0] + 1;
-    int kept = 0;
-    for (; *told >= '0' && *told <= '9'; ++told) kept = kept * 10 + (*told - '0');
-    if (*told == ' ') ++told;
-    // What was asked for: the program, or what it reads, which is then the argument of this number.
-    int asked = 0;
-    for (; *told >= '0' && *told <= '9'; ++told) asked = asked * 10 + (*told - '0');
-    if (*told == ' ') ++told;
-    okl_u32 size[2];
-    if (sys(nr_pread64, kept, as(size), sizeof size, 0) != sizeof size || size[1] != kVersion) ends("was not told what is found", told);
-    const okl_long b = mmap(0, size[0], prot_read | prot_write, 1 /* MAP_SHARED */, kept, 0);
-    if (failed(b)) ends("was not told what is found", told);
-    static char program[kName];
-    if (length(told) >= sizeof program) ends("has too long a name", told);
-    copy(program, told, length(told) + 1);
+    const auto number = [&] {
+        okl_uptr v = 0;
+        for (; *told >= '0' && *told <= '9'; ++told) v = v * 10 + static_cast<okl_uptr>(*told - '0');
+        if (*told == ' ') ++told;
+        return v;
+    };
+    const int kept = static_cast<int>(number());
+    const okl_uptr asked = number();    // what was asked for: the program, or what it reads, which is then the argument of this number
+    const okl_long file = static_cast<okl_long>(number()), reader = static_cast<okl_long>(number()) - 1;
+    const okl_uptr n = number();
+    // The program's own name lies behind the one it was asked for by; that ends where the other begins, and so goes to where it can.
+    static char other[kName];
+    const char* program = told + n;
+    if (n != 0 && !equal_to(told, n, program)) { copy(other, told, n < kName ? n : kName - 1); called(program); program = other; }
+    else called(program);
+    const okl_long b = mmap(0, sizeof(book) + kGrants * 2 * kName, prot_read | prot_write, map_shared, kept, 0);
+    if (failed(b)) ends("was not told what is found", program);
     use(reinterpret_cast<book*>(b));
+    if (shared().version != kVersion) ends("was not told what is found", program);
     listen();
     if (!shared().held) {
         if (const okl_long r = hold(kept); failed(r)) ends("cannot have names of its own here", program);
@@ -270,25 +311,23 @@ void run(long* stack, const char* told) {
     char** e = envp;
     while (*e != nullptr) ++e;
     pair* const facts = reinterpret_cast<pair*>(e + 1);
-    okl_uptr page = 4096;
     pair* end = facts;
-    for (; end->kind != 0; ++end) if (end->kind == 6 /* AT_PAGESZ */) page = end->value;
+    for (; end->kind != 0; ++end) if (end->kind == 6 /* AT_PAGESZ */) g_page = end->value;
     ++end;
 
-    static constinit laid it{}, loader{};
-    it.where.found = own_name();
-    lay(program, page, it);
+    laid it, loader;
+    lay(file, program, it);
     okl_uptr entry = it.entry, base = 0;
-    if (it.interpreter[0] != 0) {
-        lay(it.interpreter, page, loader);
+    if (it.interpreted) {
+        lay(reader, program, loader);
         entry = loader.entry;
         base = loader.moved;
     }
 
     const char* const whole = asked == 0 ? program : reinterpret_cast<char**>(stack + 1)[asked];
-    const char* called = whole;
-    for (const char* s = whole; *s != 0; ++s) if (*s == '/' && s[1] != 0) called = s + 1;
-    sys(nr_prctl, 15 /* PR_SET_NAME */, as(called), 0, 0, 0);
+    const char* last = whole;
+    for (const char* s = whole; *s != 0; ++s) if (*s == '/' && s[1] != 0) last = s + 1;
+    sys(nr_prctl, 15 /* PR_SET_NAME */, as(last), 0, 0, 0);
 
     for (pair* p = facts; p->kind != 0; ++p) switch (p->kind) {
         case 3:  p->value = it.parts; break;                            // AT_PHDR
@@ -301,8 +340,8 @@ void run(long* stack, const char* told) {
     }
     // The value for this image is taken out of the program's environment; its count lies where it lay.
     long* const from = reinterpret_cast<long*>(envp);
-    const okl_uptr n = static_cast<okl_uptr>(reinterpret_cast<long*>(end) - from) - 1;
-    for (okl_uptr i = 0; i < n; ++i) from[i] = from[i + 1];
+    const okl_uptr rest = static_cast<okl_uptr>(reinterpret_cast<long*>(end) - from) - 1;
+    for (okl_uptr i = 0; i < rest; ++i) from[i] = from[i + 1];
     go(stack, entry);
 }
 

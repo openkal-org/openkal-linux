@@ -140,16 +140,15 @@ extern "C" [[noreturn]] void __okl_start_c(long* sp) {
     const int argc = static_cast<int>(sp[0]);
     char** argv = reinterpret_cast<char**>(sp + 1);
     char** envp = argv + argc + 1;
+#if defined(OKL_LINUX_PROGRAMS)
+    if (const char* const told = okl::lnx::role(envp)) okl::lnx::run(sp, told);
+#endif
     okl::record(argc, argv, envp);
     okl::refused::answer_from_now_on();
 
     // Started under the helper's name it is the helper, and not the program it was
     // linked for (view.h).
     if (argc > 1 && okl::equal(argv[0], "openkal-start")) okl::view::help(argv, envp);
-
-#if defined(OKL_LINUX_PROGRAMS)
-    if (const char* const told = okl::lnx::role(envp)) okl::lnx::run(sp, told);
-#endif
 
     // Started as a machine's first program it is that, and the program it was linked for only when it is
     // started again (first.cpp).

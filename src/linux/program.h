@@ -30,7 +30,7 @@ inline constexpr okl_uptr kPlace = 0x550000000000;
 inline constexpr okl_uptr kPlace = 0x400000000;     // a phone's programs have 512 GiB
 #endif
 
-// This image is to take a program's place where its environment begins with `kRole<descriptor> <number> <program>'. Its arguments are the
+// This image is to take a program's place where its environment begins with `kRole' and what `start' wrote behind it. Its arguments are the
 // program's own, for the kernel shows them to others from where they lie. nullptr: it is not.
 inline constexpr char kRole[] = "openkal-linux-program=";
 const char* role(char** envp);

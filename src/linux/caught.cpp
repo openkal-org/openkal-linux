@@ -112,7 +112,7 @@ int compose(filter& f, int kept) {
 // --- the answer ----------------------------------------------------------------------------
 
 constexpr int kOff = 2;    // SS_DISABLE
-okl_long g_process = 0;    // whose memory the stacks were made for
+okl_long g_process = 0;    // whose memory this is
 
 struct asked {
     okl_long    n;
@@ -270,12 +270,9 @@ okl_long hold(int kept) {
 
 void listen() {
     g_process = sys(nr_getpid);
-    make_stacks();
     k_sigaction act = handler_action(reinterpret_cast<void*>(&okl_lnx_caught), 4 /* SA_SIGINFO */ | 0x08000000 /* SA_ONSTACK */ | 0x40000000 /* SA_NODEFER */);
     act.mask = ~(ksigset{1} << (kSigsys - 1));
     sys(nr_rt_sigaction, kSigsys, reinterpret_cast<okl_long>(&act), 0, sizeof act.mask);
-    ksigset none = ksigset{1} << (kSigsys - 1);
-    sys(nr_rt_sigprocmask, 1 /* SIG_UNBLOCK */, reinterpret_cast<okl_long>(&none), 0, sizeof none);
 }
 
 // A program that is about to become another, and shares this memory with the one it came from (vfork): the kernel writes a zero at this

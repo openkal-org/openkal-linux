@@ -12,7 +12,6 @@ namespace okl::lnx {
 okl_uptr take_stack();                      // its end, a multiple of 16
 void     give_stack(okl_uptr end);
 int*     taken_mark(const void* here);      // of the stack `here' is on; nullptr: none of these
-bool     make_stacks();
 
 // THE PROGRAM'S SIGNAL STACKS. A call that is made on one comes by the signal always: the kernel would lay the next signal over what is
 // there while the answer is on another stack.
@@ -20,6 +19,8 @@ void signal_stack(okl_uptr at, okl_uptr bytes, bool is);
 
 // The call that ended at `after', number `n', came by the signal once more. From the third time on it is made to come without.
 void again(okl_uptr after, okl_long n);
+
+okl_uptr page_size();    // load.cpp
 
 // Whether call `n' is one of those that are answered here, in some cases at least.
 bool answered_here(okl_ulong n);

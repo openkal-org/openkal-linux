@@ -89,7 +89,7 @@ void begin(const view::order& o, char** argv, char** envp) {
         if (failed(told(file, program, sizeof program))) stop(-e_noent);
     }
     must(sys(nr_fchdir, o.work));
-    must(view::settle(o.flags, o.report, 0, o.mask));
+    must(view::settle(o.flags, o.report, 0, o.mask & ~(okl_u64{1} << 30)));    // SIGSYS is held by no program of the start
     view::stamp(envp);
     stop(start(program, argv, envp));
     for (;;) { }

@@ -17,8 +17,6 @@
 #include "direct.h"
 #include "numbers.h"
 
-namespace okl { okl_ulong auxval(okl_ulong key); }
-
 namespace okl::lnx {
 namespace {
 
@@ -27,8 +25,9 @@ template <class T> okl_long as(T* p) { return reinterpret_cast<okl_long>(p); }
 // --- the stacks ----------------------------------------------------------------------------
 
 constexpr okl_uptr kStacks = 256, kStackBytes = 96 * 1024;
-okl_uptr g_stacks = 0;
-int      g_taken[kStacks];
+alignas(16) char g_room[kStacks * kStackBytes];    // of which there is as much as is touched
+int              g_taken[kStacks];
+okl_uptr stacks() { return reinterpret_cast<okl_uptr>(g_room); }
 
 okl_uptr of_this_thread() {
     okl_uptr t;
@@ -88,7 +87,7 @@ constexpr okl_uptr kPart = 64;       // of one place: what it jumps to
 struct near { okl_uptr at, used; };  // a page of them
 near     g_near[64];
 okl_uptr g_nears = 0;
-okl_uptr g_page = 0;
+okl_uptr g_page = 0;                 // known once the first is replaced
 int      g_changing = 0;             // one at a time; whoever comes meanwhile goes on by the signal
 
 struct counted { okl_uptr after; okl_u32 times; };
@@ -208,26 +207,19 @@ void change(okl_uptr after, okl_long n) {
 
 }  // namespace
 
-bool make_stacks() {
-    g_page = auxval(6 /* AT_PAGESZ */);
-    const okl_long r = mmap(0, static_cast<okl_long>(kStacks * kStackBytes), prot_read | prot_write, map_private | map_anonymous | map_noreserve, -1, 0);
-    if (!failed(r)) g_stacks = static_cast<okl_uptr>(r);
-    return g_stacks != 0;
-}
 okl_uptr take_stack() {
-    if (g_stacks == 0) return 0;
     // From one that is this thread's as a rule, so that it finds it warm and others find another.
     const okl_uptr first = of_this_thread();
     for (okl_uptr k = 0; k < kStacks; ++k) {
         const okl_uptr i = (first + k) % kStacks;
-        if (__atomic_load_n(&g_taken[i], __ATOMIC_RELAXED) == 0 && __atomic_exchange_n(&g_taken[i], 1, __ATOMIC_ACQUIRE) == 0) return g_stacks + (i + 1) * kStackBytes;
+        if (__atomic_load_n(&g_taken[i], __ATOMIC_RELAXED) == 0 && __atomic_exchange_n(&g_taken[i], 1, __ATOMIC_ACQUIRE) == 0) return stacks() + (i + 1) * kStackBytes;
     }
     return 0;
 }
-void give_stack(okl_uptr end) { __atomic_store_n(&g_taken[(end - g_stacks) / kStackBytes - 1], 0, __ATOMIC_RELEASE); }
+void give_stack(okl_uptr end) { __atomic_store_n(&g_taken[(end - stacks()) / kStackBytes - 1], 0, __ATOMIC_RELEASE); }
 int* taken_mark(const void* here) {
     const auto at = reinterpret_cast<okl_uptr>(here);
-    return g_stacks != 0 && at >= g_stacks && at < g_stacks + kStacks * kStackBytes ? &g_taken[(at - g_stacks) / kStackBytes] : nullptr;
+    return at >= stacks() && at < stacks() + sizeof g_room ? &g_taken[(at - stacks()) / kStackBytes] : nullptr;
 }
 
 void signal_stack(okl_uptr at, okl_uptr bytes, bool is) {
@@ -253,7 +245,7 @@ void signal_stack(okl_uptr at, okl_uptr bytes, bool is) {
 bool answered_here(okl_ulong n) { return n < kNumbers && (kAnswered.word[n / 64] >> (n % 64) & 1) != 0; }
 
 void again(okl_uptr after, okl_long n) {
-    if (g_page == 0 || !answered_here(static_cast<okl_ulong>(n))) return;
+    if (!answered_here(static_cast<okl_ulong>(n))) return;
     counted& c = g_counted[(after >> 1 ^ after >> 9) % 256];
     if (__atomic_load_n(&c.after, __ATOMIC_RELAXED) != after) {
         __atomic_store_n(&c.times, 1, __ATOMIC_RELAXED);
@@ -261,8 +253,9 @@ void again(okl_uptr after, okl_long n) {
         return;
     }
     if (__atomic_add_fetch(&c.times, 1, __ATOMIC_RELAXED) != 3) return;
-    for (okl_uptr i = 0; i < g_nears; ++i) if (after >= g_near[i].at && after < g_near[i].at + g_page) return;
+    for (okl_uptr i = 0; i < g_nears; ++i) if (after > g_near[i].at && after <= g_near[i].at + g_page) return;
     if (__atomic_exchange_n(&g_changing, 1, __ATOMIC_ACQUIRE) != 0) { __atomic_store_n(&c.times, 1, __ATOMIC_RELAXED); return; }
+    if (g_page == 0) g_page = page_size();
     change(after, n);
     __atomic_store_n(&g_changing, 0, __ATOMIC_RELEASE);
 }

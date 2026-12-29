@@ -40,7 +40,7 @@ struct Shown {
             to.source = put(at(g.source)), to.m = static_cast<okl_u32>(at(g.source).size());
         }
         lnx::use(b);
-        okl::copy(lnx::own_name(), "/usr/bin/program", 17);
+        lnx::called("/usr/bin/program");
     }
     // Where a name is, from the top of what was made; or the error's number.
     std::string of(const char* name, lnx::last how = lnx::last::followed, long directory = AT_FDCWD) const {

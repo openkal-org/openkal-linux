@@ -30,7 +30,8 @@ struct book {
 inline constexpr okl_u32 kVersion = 1;
 
 void use(book* b);
-char* own_name();                            // of the program that runs here, as it finds it: kName, for `find' to write
+void called(const char* name);               // the program that runs here, as it finds it: it stays there
+const char* own_name();
 book& shared();
 
 // What a call does with a link that its name ends in.

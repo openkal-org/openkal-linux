@@ -14,9 +14,9 @@ namespace okl::lnx {
 namespace {
 
 book* g_book = nullptr;
-char  g_program[kName];
+const char* g_program = "";
 
-constexpr okl_uptr kSeen = 1024;
+constexpr okl_uptr kSeen = 512;
 okl_u64 g_seen[kSeen];
 
 // Of the name of a directory, and of how many links were made until then.
@@ -104,7 +104,8 @@ const char* of_a_process(const char* name, okl_uptr n) {
 }  // namespace
 
 void use(book* b) { g_book = b; }
-char* own_name() { return g_program; }
+void called(const char* name) { g_program = name; }
+const char* own_name() { return g_program; }
 book& shared() { return *g_book; }
 void changed() { __atomic_fetch_add(&g_book->links, 1, __ATOMIC_ACQ_REL); }
 
@@ -123,10 +124,17 @@ okl_long told(const char* outer, char* name, okl_uptr room) {
     return l.whole ? static_cast<okl_long>(l.n) : -e_range;
 }
 
-okl_long find(okl_long beneath, const char* name, last how, place& out) {
+namespace {
+
+// A name is gone through in as much room as it takes, for the pages of a stack that are touched are paid for by every start and every
+// copy of a process: first in little. `kMore': it takes more.
+constexpr okl_long kMore = -4095;
+
+template <okl_uptr Room>
+[[gnu::noinline]] okl_long search(okl_long beneath, const char* name, last how, place& out) {
     const okl_long directory = static_cast<int>(beneath);    // what a register has above it is nothing
     // What is still to be gone through, at the end of its room: a link's target is put before it.
-    char  left[2 * kName];
+    char  left[2 * Room];
     char* rest = left + sizeof left - 1;
     *rest = 0;
     const auto before = [&](const char* s, okl_uptr n) {
@@ -136,27 +144,28 @@ okl_long find(okl_long beneath, const char* name, last how, place& out) {
         return true;
     };
     const okl_uptr given = length(name);
-    if (given >= kName) return -e_nametoolong;
     if (given == 0) return -e_noent;
+    if (given >= Room) return kMore;
     before(name, given);
 
-    char done[kName];
+    char done[Room];
     line at{done, sizeof done};
     done[0] = 0;
     if (name[0] != '/') {
-        char here[kName];
+        char here[Room];
         if (directory == at_fdcwd) {
-            if (const okl_long r = sys(nr_getcwd, reinterpret_cast<okl_long>(here), sizeof here); failed(r)) return r;
+            if (const okl_long r = sys(nr_getcwd, reinterpret_cast<okl_long>(here), sizeof here); failed(r)) return r == -e_range ? kMore : r;
         } else {
             char link[32];
             text(link, sizeof link) << "/proc/self/fd/" << static_cast<okl_u64>(static_cast<unsigned>(directory));
             const okl_long r = sys(nr_readlinkat, at_fdcwd, reinterpret_cast<okl_long>(link), reinterpret_cast<okl_long>(here), sizeof here - 1);
             if (failed(r)) return -e_badf;
+            if (static_cast<okl_uptr>(r) == sizeof here - 1) return kMore;
             here[r] = 0;
             if (here[0] != '/') return -e_notdir;
         }
         const okl_long r = told(here, done, sizeof done);
-        if (failed(r)) return r;
+        if (failed(r)) return r == -e_range ? kMore : r;
         at.n = done[1] == 0 ? 0 : static_cast<okl_uptr>(r);
         done[at.n] = 0;
     }
@@ -183,7 +192,7 @@ okl_long find(okl_long beneath, const char* name, last how, place& out) {
         const okl_uptr above = at.n;
         at.add("/", 1);
         at.add(part, n);
-        if (!at.whole) return -e_nametoolong;
+        if (!at.whole) return kMore;
         if (ends && how == last::kept && !directory_at_last) break;
 
         // Is it a link? Where something is given to the program it is none.
@@ -202,7 +211,7 @@ okl_long find(okl_long beneath, const char* name, last how, place& out) {
             if ((of_another && ends) || begins(told_of_it, n, "ns", 2)) continue;
         }
         if (const okl_long r = outside(done, at.n, out); failed(r)) return r;
-        char target[kName];
+        char target[Room];
         okl_long r = sys(nr_readlinkat, at_fdcwd, reinterpret_cast<okl_long>(out.at), reinterpret_cast<okl_long>(target), sizeof target);
         if (r == -e_inval) {    // it is none
             if (!ends) see(h);
@@ -210,32 +219,44 @@ okl_long find(okl_long beneath, const char* name, last how, place& out) {
         }
         if (failed(r)) {        // there is none, or it is not to be seen: the kernel says it of the whole name
             at.add(rest, length(rest));
-            if (!at.whole) return -e_nametoolong;
+            if (!at.whole) return kMore;
             return outside(done, at.n, out);
         }
         if (++links > 40) return -e_loop;
-        if (static_cast<okl_uptr>(r) >= sizeof target) return -e_nametoolong;
+        if (static_cast<okl_uptr>(r) >= sizeof target) return kMore;
         // The program that runs is this one's to name: the kernel knows the loader.
         if (told_of_it != nullptr && equal(told_of_it, "exe")) {
             const okl_long self = sys(nr_getpid);
             char mine[32];
             text(mine, sizeof mine) << "/proc/" << static_cast<okl_u64>(self) << "/";
-            if (begins(done, at.n, mine, length(mine) - 1)) { r = static_cast<okl_long>(length(g_program)); copy(target, g_program, static_cast<okl_uptr>(r)); }
+            if (begins(done, at.n, mine, length(mine) - 1)) {
+                r = static_cast<okl_long>(length(g_program));
+                if (static_cast<okl_uptr>(r) >= sizeof target) return kMore;
+                copy(target, g_program, static_cast<okl_uptr>(r));
+            }
         }
         if (of_another) {
-            char named[kName];
+            char named[Room];
             target[r] = 0;
             copy(named, target, static_cast<okl_uptr>(r) + 1);
             if (named[0] != '/') return -e_notdir;
-            if (r = told(named, target, sizeof target); failed(r)) return r;
+            if (r = told(named, target, sizeof target); failed(r)) return r == -e_range ? kMore : r;
         }
-        if (!before(target, static_cast<okl_uptr>(r))) return -e_nametoolong;
+        if (!before(target, static_cast<okl_uptr>(r))) return kMore;
         at.n = target[0] == '/' ? 0 : above;
         done[at.n] = 0;
     }
     if (directory_at_last && at.n != 0) at.add("/", 1);
-    if (!at.whole) return -e_nametoolong;
+    if (!at.whole) return kMore;
     return outside(done, at.n, out);
+}
+
+}  // namespace
+
+okl_long find(okl_long beneath, const char* name, last how, place& out) {
+    okl_long r = search<512>(beneath, name, how, out);
+    if (r == kMore) r = search<kName>(beneath, name, how, out);
+    return r == kMore ? -e_nametoolong : r;
 }
 
 }  // namespace okl::lnx
