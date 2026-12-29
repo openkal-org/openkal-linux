@@ -4,7 +4,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; starter="$(realpath "$1")"; to="$2"
 mkdir -p "$to/work" "$to/root"
-bash "$here/root.sh" "$to/root" bash sh ls cat cut ln mkdir mv rm readlink chmod seq sort head tail tr tac wc sed sha256sum sleep grep git tar gzip date true diff
+bash "$here/root.sh" "$to/root" bash sh ls cat cut ln mkdir mv rm readlink chmod seq sort head tail tr tac wc sed sha256sum sleep grep git tar gzip date true diff ps node
 cp "$here/day.sh" "$to/work/"
 try=$(mktemp -d); trap 'rm -rf "$try"' EXIT; cp "$here/day.sh" "$try/"
 { LC_ALL=C "$starter" -C "$try" "/=$to/root" "/work=$try" -- /usr/bin/bash /work/day.sh < /dev/null; echo "-> $?"; } > "$to.expected" 2>&1

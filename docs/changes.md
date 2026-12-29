@@ -20,6 +20,12 @@ loader with this feature maps a program itself and answers its calls that carry 
 Nothing is held to them, and confinement is not claimed there. The [design notes](design.md#where-the-kernel-gives-no-namespace)
 say how it is done and what it costs. A program without the feature is as before.
 
+A file that may be started, and that the system does not let this program start, as no file of an application's own on Android, is
+started by the loader.
+
+What Android refuses to tell an application is answered from what it does tell: the links of the network, `/proc/stat`, `uptime`,
+`loadavg` and `version`; and memory shared by a name lies in the root that is given.
+
 **A top of the program's own without a boundary** (openkal 0.27.7, `KAL_PROCESS_PROP_GRANT_ROOT`): another directory than the
 caller's at `/`, without `KAL_SPAWN_CONFINE`. The program finds its grants, `/dev` and `/proc`.
 

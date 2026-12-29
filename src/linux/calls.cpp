@@ -7,6 +7,7 @@
 #include "numbers.h"
 #include "direct.h"
 #include "ready.h"
+#include "untold.h"
 
 namespace okl::lnx {
 namespace {
@@ -60,6 +61,7 @@ bool is(const char* outside, unsigned kind) {
             if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
             continue;
         }
+        if (r == -e_acces && (flags & (writes | path)) == 0) return untold_file(p.at, flags);
         return r == -e_noent && p.read_only && (flags & create) != 0 ? -e_rofs : r;
     }
 }
@@ -124,6 +126,7 @@ bool is(const char* outside, unsigned kind) {
     struct { unsigned short family; char path[108]; } a;
     const auto* const s = reinterpret_cast<const decltype(a)*>(x[at]);
     const okl_long size = x[at + 1];
+    if (n != c_connect && s != nullptr && readable(x[at]) && size >= 12 && s->family == kNetlink) return made ? netlink_bind(x) : netlink_send(x);
     if (s == nullptr || !readable(x[at]) || size <= 2 || s->family != kUnix || s->path[0] == 0) return as_it_is(n, x);
     char name[109];
     const okl_uptr k = static_cast<okl_uptr>(size) - 2 < 108 ? static_cast<okl_uptr>(size) - 2 : 108;
@@ -195,6 +198,8 @@ okl_long own_stack(okl_long* x, const interrupted* by) {
         if (const okl_long r = ask(c_sigaltstack, x[0] != 0 ? as(&next) : 0, as(&was)); failed(r)) return r;
     } else {
         was = *by->signals;
+        // A program begins without one, and with the flags of the program before: the kernel, asked, goes by the size.
+        if (was.bytes == 0) was.flags = off;
         const auto from = reinterpret_cast<okl_uptr>(was.at);
         const bool there = (was.flags & off) == 0 && by->at > from && by->at <= from + was.bytes;
         if (x[0] != 0) {
@@ -339,6 +344,7 @@ okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
         case c_connect: return with_socket(n, x, 1, false);
         case c_bind:    return with_socket(n, x, 1, true);
         case c_sendto:  return with_socket(n, x, 4, false);
+        case c_getsockname: return socket_name(x);
         case c_mmap:     return mapped(x);       // these two of what lays programs out alone: no signal is raised at them
         case c_mprotect: return forbidden(x);
         case c_rt_sigaction:   return at_a_signal(x);

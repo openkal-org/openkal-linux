@@ -11,5 +11,5 @@ adb logcat -c || true
 adb shell am start -W -n $app/android.app.NativeActivity > /dev/null
 for i in $(seq "${LIMIT:-300}"); do as '[ -f files/done ]' 2> /dev/null && break; sleep 1; done
 adb exec-out run-as $app cat files/said
-as '[ -f files/done ]' || { echo "it did not end"; adb logcat -d | grep -E "avc: |DEBUG|libc +:|probe" | tail -60; exit 1; }
+as '[ -f files/done ]' || { echo "it did not end"; adb logcat -d | grep -E "$app|DEBUG  |linker|AndroidRuntime" | grep -v AppsFilter | tail -60; exit 1; }
 adb logcat -d | grep "avc: " | grep -E "$app|untrusted_app" | sort -u > "${DENIED:-/dev/null}" || true

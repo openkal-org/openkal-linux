@@ -69,10 +69,20 @@ constexpr call kCalls[] = {
 #undef OF
 #endif
 };
+// The list of the network's links, as SELinux refuses it there (from 11): a socket of its kind has no port of the program's, and the
+// question is not sent. By the length of the name, 12, and of the question; what the loader asks itself has a flag.
+constexpr step kNoLinks[] = {
+    { 0x20, 0, 0, 0 },
+    { 0x15, 0, 2, static_cast<unsigned>(okl::nr_bind) }, { 0x20, 0, 0, 32 }, { 0x15, 8, 7, 12 },
+    { 0x15, 0, 6, static_cast<unsigned>(okl::nr_sendto) }, { 0x20, 0, 0, 56 }, { 0x15, 0, 4, 12 }, { 0x20, 0, 0, 40 }, { 0x15, 0, 2, 0 },
+    { 0x20, 0, 0, 32 }, { 0x25, 0, 1, 20 },
+    { 0x06, 0, 0, 0x7fff0000 }, { 0x06, 0, 0, 0x0005000d },
+};
 void hold_to(int release) {
     unsigned bit = 0;
     for (unsigned k = 0; k < 6; ++k) if (kReleases[k] == release) bit = 1u << k;
     if (bit == 0) ends("no such release", release);
+    refuse(kNoLinks, sizeof kNoLinks / sizeof kNoLinks[0]);
     static step code[2 * sizeof kCalls / sizeof kCalls[0] + 2];
     unsigned short n = 0;
     code[n++] = { 0x20, 0, 0, 0 };

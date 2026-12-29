@@ -104,6 +104,14 @@ void begin(const view::order& o, char** argv, char** envp) {
         w.add("/", outside(o.text(o.grants[0].source), p), top_read_only);
         w.add("/dev", outside("/dev", p), false);
         w.add("/proc", outside("/proc", p), false);
+        // Memory that is shared by a name is a file there. Where the system has no such place, as Android, it is the top's own.
+        constexpr char shared_by_name[] = "/dev/shm";
+        kstat any{};
+        if (failed(kfstatat(at_fdcwd, outside(shared_by_name, p), &any, 0))) {
+            text whole(name, sizeof name);
+            whole << outside(o.text(o.grants[0].source), p) << shared_by_name;
+            if (whole.ok && !failed(kfstatat(at_fdcwd, name, &any, 0))) w.add(shared_by_name, name, top_read_only);
+        } else if (callers != nullptr) w.add(shared_by_name, p.at, false);    // the caller's may be such a one
     } else if (callers != nullptr) {
         for (okl_u32 i = 0; i < callers->count; ++i) w.add(callers->text(callers->all[i].name), callers->text(callers->all[i].source), callers->all[i].read_only != 0 || (i == 0 && top_read_only));
     } else {

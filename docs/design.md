@@ -80,6 +80,15 @@ the programs of a start, and costs those that come later none.
 `KAL_PROCESS_PROP_GRANT_ROOT` and `KAL_PROCESS_PROP_STARTS_IMAGES` are stated, and `KAL_PROCESS_PROP_CONFINE_PROGRAMS` is
 not. The way is taken where a namespace and the helper are both refused; the caller asks and is answered as before.
 
+**Memory shared by a name** is a file in `/dev/shm`. Where the system has no such directory, as Android, it is `dev/shm` of the
+top that is given, if there is one.
+
+**What the system does not tell** (`src/linux/untold.h`). Android refuses an application the list of the network's links, and the
+files of `/proc` that say since when the system runs and how busy it is. A server that prints its addresses, `ps` and a runtime
+that counts processors ask for them. Where the system refuses, and only there, the loader answers with what it is told in other
+ways: the links that have an address, without that of the hardware, and `stat`, `uptime`, `loadavg` and `version`. What the
+processors did is not known, and said to be nothing.
+
 **An image in such a start** is run by its loader, which is this program: nothing is mapped, and what the loader asks by a name
 is answered in place (`src/sys.h`, `sys`).
 

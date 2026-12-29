@@ -43,7 +43,7 @@ constexpr okl_long kAlways[] = {
     c_openat, c_newfstatat, c_statx, c_faccessat, c_faccessat2, c_readlinkat, c_execve, c_getcwd, c_chdir, c_unlinkat, c_mkdirat, c_mknodat,
     c_renameat, c_renameat2, c_linkat, c_symlinkat, c_fchmodat, c_fchmodat2, c_fchownat, c_utimensat, c_truncate, c_statfs,
     c_getxattr, c_lgetxattr, c_listxattr, c_llistxattr, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_inotify_add_watch,
-    c_connect, c_bind, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_sigaltstack, c_openat2, c_clone3, c_io_uring_setup,
+    c_connect, c_bind, c_getsockname, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_sigaltstack, c_openat2, c_clone3, c_io_uring_setup,
 #if defined(__x86_64__)
     c_open, c_stat, c_lstat, c_access, c_readlink, c_creat, c_rename, c_mkdir, c_rmdir, c_link, c_unlink, c_symlink, c_chmod, c_chown, c_lchown,
     c_utime, c_utimes, c_futimesat, c_mknod,
