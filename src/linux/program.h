@@ -7,6 +7,7 @@
 //   names.cpp   a name of the program's becomes one outside
 //   calls.cpp   the calls that carry a name, and those that would end this arrangement
 //   caught.cpp  how such a call comes here: a filter turns it into a signal
+//   direct.cpp  how one that is repeated comes without
 //   load.cpp    a program is started by another one, and laid out in this image
 //   begin.cpp   the first program of a start
 //
@@ -42,9 +43,15 @@ okl_long start(const char* name, char* const* argv, char* const* envp);
 bool available();
 [[noreturn]] void begin(const view::order& o, char** argv, char** envp);
 
-// Answers call `n' with its six arguments. `mask': the program's held signals where a signal brought the call here;
-// nullptr: the kernel has them.
-okl_long answer(okl_long n, okl_long* x, ksigset* mask);
+// What of the program the kernel has laid down where a signal brought its call here, and takes up again as the signal ends.
+struct stack { void* at; int flags; okl_uptr bytes; };    // stack_t
+struct interrupted {
+    ksigset* held;        // the signals it holds
+    stack*   signals;     // the stack it has for them
+    okl_uptr at;          // where its own stack is
+};
+// Answers call `n' with its six arguments. nullptr: the call came without a signal, and the kernel has all that.
+okl_long answer(okl_long n, okl_long* x, const interrupted* by);
 
 // The calls that come here from now on, in this program and all it starts: `kept' is not to be closed. Once for a
 // start; `listen' in each image.

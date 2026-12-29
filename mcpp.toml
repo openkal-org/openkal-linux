@@ -98,6 +98,7 @@ flags = [
   { glob = "src/**", cxxflags = ["-fno-exceptions", "-fno-rtti",
                                  "-fno-stack-protector",
                                  "-fno-asynchronous-unwind-tables"] },
+  { glob = "src/linux/direct.cpp", cxxflags = ["-mgeneral-regs-only"] },
 ]
 
 # tests/linux/ has what tools/linux-programs.sh builds. tests/arch/ is built standalone for i386 and riscv64 by tools/arch-check.sh, with the C library

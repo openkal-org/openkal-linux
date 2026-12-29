@@ -4,7 +4,7 @@
 // link is asked together with the thing itself where the call has a way to say `not through a link'.
 #if defined(OKL_LINUX_PROGRAMS)
 #include "numbers.h"
-#include "program.h"
+#include "direct.h"
 
 namespace okl::lnx {
 namespace {
@@ -151,15 +151,16 @@ okl_long with_socket(okl_long n, okl_long* x, int at, bool made) {
 }
 
 // The signals the program holds: the one that brings its calls here is none of them, whatever it asks.
-okl_long held_signals(okl_long* x, ksigset* mask) {
+okl_long held_signals(okl_long* x, const interrupted* by) {
     if (x[3] != 8) return -e_inval;
-    if (mask == nullptr) {
+    if (by == nullptr) {
         if (x[1] == 0) return ask(c_rt_sigprocmask, x);
         ksigset set;
         copy(&set, reinterpret_cast<const void*>(x[1]), sizeof set);
         set &= ~kThis;
         return sys(c_rt_sigprocmask, x[0], as(&set), x[2], x[3]);
     }
+    ksigset* const mask = by->held;
     const ksigset was = *mask;
     if (x[1] != 0) {
         ksigset set;
@@ -173,6 +174,37 @@ okl_long held_signals(okl_long* x, ksigset* mask) {
         }
     }
     if (x[2] != 0) copy(reinterpret_cast<void*>(x[2]), &was, sizeof was);
+    return 0;
+}
+// The stack the program has for its signals. By a signal the kernel is told as that ends.
+okl_long own_stack(okl_long* x, const interrupted* by) {
+    constexpr int on = 1, off = 2;    // SS_ONSTACK, SS_DISABLE
+#if defined(__x86_64__)
+    constexpr okl_uptr least = 2048;
+#else
+    constexpr okl_uptr least = 5120;
+#endif
+    stack next{}, was{};
+    if (x[0] != 0) {
+        copy(&next, reinterpret_cast<const void*>(x[0]), sizeof next);
+        if ((next.flags & off) == 0) signal_stack(reinterpret_cast<okl_uptr>(next.at), next.bytes, true);
+    }
+    if (by == nullptr) {
+        if (const okl_long r = sys(c_sigaltstack, x[0] != 0 ? as(&next) : 0, as(&was)); failed(r)) return r;
+    } else {
+        was = *by->signals;
+        const auto from = reinterpret_cast<okl_uptr>(was.at);
+        const bool there = (was.flags & off) == 0 && by->at > from && by->at <= from + was.bytes;
+        if (x[0] != 0) {
+            if (there) return -e_perm;
+            if ((next.flags & off) != 0) next.at = nullptr, next.bytes = 0;
+            else if (next.bytes < least) return -e_nomem;
+            *by->signals = next;
+        }
+        was.flags = (was.flags & off) != 0 ? off : there ? on : 0;
+    }
+    if (x[0] != 0 && (next.flags & off) != 0 && (was.flags & off) == 0) signal_stack(reinterpret_cast<okl_uptr>(was.at), was.bytes, false);
+    if (x[1] != 0) copy(reinterpret_cast<void*>(x[1]), &was, sizeof was);
     return 0;
 }
 okl_long g_program_has[4];    // what the program said is to be done at SIGSYS: kept for it, and not done
@@ -211,7 +243,7 @@ okl_long to_who_one_is(okl_long n, const okl_long* x) {
 
 }  // namespace
 
-okl_long answer(okl_long n, okl_long* x, ksigset* mask) {
+okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
     const int kept = shared().kept;
     switch (n) {
         case c_openat:   return open_(x[0], x[1], x[2], x[3]);
@@ -281,7 +313,8 @@ okl_long answer(okl_long n, okl_long* x, ksigset* mask) {
         case c_bind:    return with_socket(n, x, 1, true);
         case c_sendto:  return with_socket(n, x, 4, false);
         case c_rt_sigaction:   return at_a_signal(x);
-        case c_rt_sigprocmask: return held_signals(x, mask);
+        case c_rt_sigprocmask: return held_signals(x, by);
+        case c_sigaltstack:    return own_stack(x, by);
         case c_rt_sigsuspend:  return waits_with(n, x, 0);
         case c_ppoll:          return waits_with(n, x, 3);
         case c_epoll_pwait: case c_epoll_pwait2: return waits_with(n, x, 4);
@@ -322,7 +355,7 @@ okl_long answer(okl_long n, okl_long* x, ksigset* mask) {
         case c_unlink: { okl_long y[6] = { at_fdcwd, x[0] }; return with(c_unlinkat, y, 0, 1, last::kept, true); }
         case c_chmod:  { okl_long y[6] = { at_fdcwd, x[0], x[1] }; return with(c_fchmodat, y, 0, 1, last::followed, true); }
         case c_chown: case c_lchown: { okl_long y[6] = { at_fdcwd, x[0], x[1], x[2], n == c_lchown ? kNoFollow : 0 }; return with(c_fchownat, y, 0, 1, n == c_lchown ? last::kept : last::followed, true); }
-        case c_symlink: { okl_long y[6] = { x[0], at_fdcwd, x[1] }; return answer(c_symlinkat, y, mask); }
+        case c_symlink: { okl_long y[6] = { x[0], at_fdcwd, x[1] }; return answer(c_symlinkat, y, by); }
         case c_utime: case c_utimes: case c_futimesat: {
             const okl_long directory = n == c_futimesat ? x[0] : at_fdcwd, name = n == c_futimesat ? x[1] : x[0], when = n == c_futimesat ? x[2] : x[1];
             okl_long t[4], y[6] = { directory, name, when == 0 ? 0 : as(t) };
@@ -331,7 +364,7 @@ okl_long answer(okl_long n, okl_long* x, ksigset* mask) {
                 if (n == c_utime) t[0] = w[0], t[1] = 0, t[2] = w[1], t[3] = 0;
                 else t[0] = w[0], t[1] = w[1] * 1000, t[2] = w[2], t[3] = w[3] * 1000;
             }
-            return answer(c_utimensat, y, mask);
+            return answer(c_utimensat, y, by);
         }
 #endif
         default: break;

@@ -23,6 +23,7 @@ made=()
 for f in "$here"/src/*.cpp "$here"/src/linux/*.cpp "$here"/tests/arch/library.cpp "$here"/tests/linux/starter.cpp; do
     o="$out/$(basename "$(dirname "$f")")-$(basename "$f" .cpp).o"
     also=()
+    [ "$(basename "$f")" != direct.cpp ] || also=(-mgeneral-regs-only)    # as mcpp.toml has it
     [ "$(basename "$f")" != starter.cpp ] || also=(-idirafter /usr/include -idirafter "/usr/include/$arch-linux-gnu")
     "$llvm/clang++" "${flags[@]}" "${also[@]}" -c "$f" -o "$o" &
     made+=("$o")
