@@ -1520,13 +1520,25 @@ int kal_process_spawn(const kal_spawn* how,
 #if defined(OKL_LINUX_PROGRAMS)
     // A SYSTEM THAT STARTS NONE OF AN APPLICATION'S OWN FILES (0.28.14), as Android: this image lays a program out itself (linux/program.h),
     // with names, and all of them the caller's. A program of the system's is started so as well: what it starts is refused otherwise.
-    if (how->grant_count == 0 && (how->flags & (KAL_SPAWN_GRANT_NAMES | KAL_SPAWN_CONFINE)) == 0 && okl::view::starts_what_the_system_refuses()) {
+    const auto by_this_image = [&] {
         kal_spawn named = *how;
         named.flags |= KAL_SPAWN_GRANT_NAMES;
         return start_program(&named, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
+    };
+    const bool as_the_caller = how != nullptr && how->grant_count == 0 && (how->flags & (KAL_SPAWN_GRANT_NAMES | KAL_SPAWN_CONFINE)) == 0;
+    if (as_the_caller && okl::view::starts_what_the_system_refuses()) return by_this_image();
+#endif
+    const int r = start_program(how, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
+#if defined(OKL_LINUX_PROGRAMS)
+    // And where it is this one file that may be started and is refused.
+    if (r == kal_err_permission && as_the_caller) {
+        const okl::directory b(how->base.h);
+        const okl::terminated name(path, path_len);
+        if (b >= 0 && name.ok && !okl::failed(okl::sys(okl::nr_faccessat, b, reinterpret_cast<okl_long>(name.buf), 1 /* X_OK */)))
+            if (const int again = by_this_image(); again != kal_err_not_supported) return again;
     }
 #endif
-    return start_program(how, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
+    return r;
 }
 
 // A channel: a pair of streams of which one end is meant to cross a spawn.
