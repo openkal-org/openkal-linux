@@ -4,3 +4,8 @@ printf '#include <stdio.h>\n#include <stdlib.h>\n#include <sys/stat.h>\nint main
 # The checkers take most of a program's places (kPlace). The one for threads does not start by itself where places are chosen widely.
 for f in address undefined; do "$cc" -g -w -fsanitize=$f a.c -o d 2> /dev/null && { ./d; ./d x 2>&1 | grep -oE 'heap-use-after-free|FATAL.*|cannot.*' | head -1; }; done
 printf 'all: x1 x2 x3 x4\nx%%: a.c\n\t@"%s" -O1 -DN=$* a.c -o $@\n' "$cc" > Makefile; make -j4 && ls x?
+# One that is started beneath a descriptor has the name it was called: a script is told it, and one file that is several programs reads there
+# which it is to be. Where links are not followed, a link is not started.
+printf '#include <fcntl.h>\n#include <unistd.h>\n#include <sys/syscall.h>\nint main(int n, char** v) { char* const none[] = {0}; return syscall(SYS_execveat, open(v[1], O_PATH | O_DIRECTORY), v[2], v + 2, none, n > 4 ? 0x100 : 0) != 0; }\n' > e.c
+printf '#!/bin/sh\necho "${0##*/}" "$@"\n' > says; chmod +x says; mkdir -p in; ln -sf ../says in/other
+"$cc" -O1 -w e.c -o e && { ./e in other one; ./e . says two; ./e in other three four; echo $?; ./e in none one; echo $?; }
