@@ -137,16 +137,16 @@ void beneath_this(const asked& a) {
     const auto here = reinterpret_cast<okl_uptr>(&a), from = reinterpret_cast<okl_uptr>(own.at);
     if ((own.flags & kOff) != 0 || here <= from || here >= from + own.bytes) return;
     stack left{ own.at, 0, here - from > 1024 ? (here - from - 1024) & ~okl_uptr{15} : 0 };
-    if (!failed(sys(nr_sigaltstack, reinterpret_cast<okl_long>(&left), 0))) return;
+    if (!failed(ask(nr_sigaltstack, reinterpret_cast<okl_long>(&left), 0))) return;
     left.flags = kOff;    // too little for the kernel: on this stack then
-    sys(nr_sigaltstack, reinterpret_cast<okl_long>(&left), 0);
+    ask(nr_sigaltstack, reinterpret_cast<okl_long>(&left), 0);
 }
 okl_long answered(void* p) {
     const auto& a = *static_cast<asked*>(p);
     beneath_this(a);
     if (may_wait(a.n)) {
         const ksigset set = *a.by.held & ~(ksigset{1} << (kSigsys - 1));
-        sys(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&set), 0, sizeof set);
+        ask(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&set), 0, sizeof set);
     }
     return answer(a.n, a.x, &a.by);
 }
@@ -265,23 +265,23 @@ __asm__(
 okl_long hold(int kept) {
     filter f;
     struct { unsigned short n; const step* at; } program{ static_cast<unsigned short>(compose(f, kept)), f.at };
-    if (const okl_long r = sys(nr_prctl, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0, 0, 0); failed(r)) return r;
-    return sys(nr_prctl, 22 /* PR_SET_SECCOMP */, 2 /* MODE_FILTER */, reinterpret_cast<okl_long>(&program), 0, 0);
+    if (const okl_long r = ask(nr_prctl, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0, 0, 0); failed(r)) return r;
+    return ask(nr_prctl, 22 /* PR_SET_SECCOMP */, 2 /* MODE_FILTER */, reinterpret_cast<okl_long>(&program), 0, 0);
 }
 
 void listen() {
-    g_process = sys(nr_getpid);
+    g_process = ask(nr_getpid);
     k_sigaction act = handler_action(reinterpret_cast<void*>(&okl_lnx_caught), 4 /* SA_SIGINFO */ | 0x08000000 /* SA_ONSTACK */ | 0x40000000 /* SA_NODEFER */);
     act.mask = ~(ksigset{1} << (kSigsys - 1));
-    sys(nr_rt_sigaction, kSigsys, reinterpret_cast<okl_long>(&act), 0, sizeof act.mask);
+    ask(nr_rt_sigaction, kSigsys, reinterpret_cast<okl_long>(&act), 0, sizeof act.mask);
 }
 
 // A program that is about to become another, and shares this memory with the one it came from (vfork): the kernel writes a zero at this
 // address when it leaves the memory, and so gives the stack back. Where the memory is its own there is nobody to give it back to.
 void leaves_for_good(bool does) {
-    if (sys(nr_getpid) == g_process) return;
+    if (ask(nr_getpid) == g_process) return;
     const char here = 0;
-    if (int* const mark = taken_mark(&here)) sys(nr_set_tid_address, does ? reinterpret_cast<okl_long>(mark) : 0);
+    if (int* const mark = taken_mark(&here)) ask(nr_set_tid_address, does ? reinterpret_cast<okl_long>(mark) : 0);
 }
 
 }  // namespace okl::lnx

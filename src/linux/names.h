@@ -3,7 +3,7 @@
 // The program is given directories, each at a name. A name it uses is one of what it finds; where that lies
 // outside is worked out here, and the kernel is asked with the name outside.
 #pragma once
-#include "../sys.h"
+#include "raw.h"
 
 namespace okl::lnx {
 
@@ -33,18 +33,23 @@ struct book {
     okl_u32 links;           // counted up where a name may have become a link (`changed')
     int     kept;            // its descriptor; the next one is this image's file, by which every program is started
     okl_u32 held;            // whether the filter is on
+    okl_u32 images;          // whether this image, a loader of images, runs those the programs start (openkal, clause 7.29)
     okl_u32 count;
     int     making;          // one file is made ready at a time
     okl_u64 end;             // of what is written behind this
+    okl_u64 loader_device, loader_node;    // this image's file
     grant    all[kGrants];
     prepared files[kPrepared];
     const char* text(okl_u32 at) const { return reinterpret_cast<const char*>(this) + at; }
 };
 inline constexpr okl_u32 kVersion = 1;
+inline constexpr okl_long kBookBytes = sizeof(book) + 2 * kGrants * kName;    // of which there is as much as is written
 
 void use(book* b);
 void called(const char* name);               // the program that runs here, as it finds it: it stays there
 const char* own_name();
+// A name that is found as it is outside, whatever is given: this image's file, by which an image starts another.
+void beside(const char* name);
 book& shared();
 
 // What a call does with a link that its name ends in.

@@ -20,7 +20,7 @@ constexpr ksigset  kThis = ksigset{1} << 30;    // SIGSYS
 
 bool readable(okl_long x) { return x < 0 || x >= 4096; }
 
-okl_long ask(okl_long n, const okl_long* x) { return sys(n, x[0], x[1], x[2], x[3], x[4], x[5]); }
+okl_long as_it_is(okl_long n, const okl_long* x) { return ask(n, x[0], x[1], x[2], x[3], x[4], x[5]); }
 
 // `x[at]' is a name beneath the descriptor `x[beneath]'; -1: beneath where the program is.
 [[gnu::noinline]] okl_long with(okl_long n, okl_long* x, int beneath, int at, last how, bool writes) {
@@ -30,12 +30,12 @@ okl_long ask(okl_long n, const okl_long* x) { return sys(n, x[0], x[1], x[2], x[
     if (writes && p.read_only) return -e_rofs;
     if (beneath >= 0) x[beneath] = at_fdcwd;
     x[at] = as(p.at);
-    return ask(n, x);
+    return as_it_is(n, x);
 }
 bool empty(okl_long name) { return readable(name) && *name_in(name) == 0; }
 bool is(const char* outside, unsigned kind) {
     kstat st{};
-    return !failed(fstatat(at_fdcwd, outside, &st, kNoFollow)) && (st.mode & kKind) == kind;
+    return !failed(kfstatat(at_fdcwd, outside, &st, kNoFollow)) && (st.mode & kKind) == kind;
 }
 
 [[gnu::noinline]] okl_long open_(okl_long directory, okl_long name, okl_long flags, okl_long mode) {
@@ -54,7 +54,7 @@ bool is(const char* outside, unsigned kind) {
             asked &= ~create;
         }
         if (at_once && !again) asked |= o_nofollow;
-        r = openat(at_fdcwd, as(p.at), asked, mode);
+        r = kopenat(at_fdcwd, as(p.at), asked, mode);
         if (at_once && !again && (r == -e_loop || r == -e_notdir) && is(p.at, kLink)) {
             if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
             continue;
@@ -64,11 +64,11 @@ bool is(const char* outside, unsigned kind) {
 }
 
 [[gnu::noinline]] okl_long stat_(okl_long directory, okl_long name, okl_long into, okl_long flags) {
-    if ((flags & kEmptyName) != 0 && (name == 0 || empty(name))) return sys(c_newfstatat, directory, name, into, flags);
+    if ((flags & kEmptyName) != 0 && (name == 0 || empty(name))) return ask(c_newfstatat, directory, name, into, flags);
     if (!readable(name)) return -e_fault;
     place p;
     if (const okl_long r = find(directory, name_in(name), last::kept, p); failed(r)) return r;
-    const okl_long r = sys(c_newfstatat, at_fdcwd, as(p.at), into, flags | kNoFollow);
+    const okl_long r = ask(c_newfstatat, at_fdcwd, as(p.at), into, flags | kNoFollow);
     if (failed(r) || (flags & kNoFollow) != 0) return r;
     unsigned mode;
 #if defined(__x86_64__)
@@ -78,24 +78,24 @@ bool is(const char* outside, unsigned kind) {
 #endif
     if ((mode & kKind) != kLink) return r;
     if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
-    return sys(c_newfstatat, at_fdcwd, as(p.at), into, flags);
+    return ask(c_newfstatat, at_fdcwd, as(p.at), into, flags);
 }
 
 // What a link of `/proc' says of this process is told in the program's names.
 [[gnu::noinline]] okl_long readlink_(okl_long directory, okl_long name, okl_long into, okl_long room) {
-    if (empty(name)) return sys(c_readlinkat, directory, name, into, room);
+    if (empty(name)) return ask(c_readlinkat, directory, name, into, room);
     if (!readable(name)) return -e_fault;
     place p;
     if (const okl_long r = find(directory, name_in(name), last::kept, p); failed(r)) return r;
     static constexpr char proc[] = "/proc/";
-    for (int i = 0; i < 6; ++i) if (p.at[i] != proc[i]) return sys(c_readlinkat, at_fdcwd, as(p.at), into, room);
+    for (int i = 0; i < 6; ++i) if (p.at[i] != proc[i]) return ask(c_readlinkat, at_fdcwd, as(p.at), into, room);
     char outside[kName], inside[kName];
-    const okl_long r = sys(c_readlinkat, at_fdcwd, as(p.at), as(outside), sizeof outside - 1);
+    const okl_long r = ask(c_readlinkat, at_fdcwd, as(p.at), as(outside), sizeof outside - 1);
     if (failed(r) || outside[0] != '/') { if (!failed(r)) copy(reinterpret_cast<char*>(into), outside, static_cast<okl_uptr>(r < room ? r : room)); return failed(r) ? r : r < room ? r : room; }
     outside[r] = 0;
     const char* said = outside;
     char mine[kName];
-    const okl_long m = sys(c_readlinkat, at_fdcwd, as("/proc/self/exe"), as(mine), sizeof mine - 1);
+    const okl_long m = ask(c_readlinkat, at_fdcwd, as("/proc/self/exe"), as(mine), sizeof mine - 1);
     if (m > 0) mine[m] = 0;
     const char* const end = p.at + p.n;
     if (m > 0 && p.n > 4 && equal(end - 4, "/exe") && equal(mine, outside)) said = own_name();
@@ -113,7 +113,7 @@ bool is(const char* outside, unsigned kind) {
     if (q.read_only || (moves && p.read_only)) return -e_rofs;
     // A directory or a link that is moved: what was no link may be one now.
     const bool plain = moves && is(p.at, kPlain);
-    const okl_long r = sys(n, at_fdcwd, as(p.at), at_fdcwd, as(q.at), flags);
+    const okl_long r = ask(n, at_fdcwd, as(p.at), at_fdcwd, as(q.at), flags);
     if (!failed(r) && moves && !plain) changed();
     return r;
 }
@@ -123,7 +123,7 @@ bool is(const char* outside, unsigned kind) {
     struct { unsigned short family; char path[108]; } a;
     const auto* const s = reinterpret_cast<const decltype(a)*>(x[at]);
     const okl_long size = x[at + 1];
-    if (s == nullptr || !readable(x[at]) || size <= 2 || s->family != kUnix || s->path[0] == 0) return ask(n, x);
+    if (s == nullptr || !readable(x[at]) || size <= 2 || s->family != kUnix || s->path[0] == 0) return as_it_is(n, x);
     char name[109];
     const okl_uptr k = static_cast<okl_uptr>(size) - 2 < 108 ? static_cast<okl_uptr>(size) - 2 : 108;
     copy(name, s->path, k);
@@ -139,15 +139,15 @@ bool is(const char* outside, unsigned kind) {
         char* leaf = p.at + p.n;
         while (leaf[-1] != '/') --leaf;
         leaf[-1] = 0;
-        directory = openat(at_fdcwd, as(leaf - 1 == p.at ? "/" : p.at), o_path | o_directory | o_cloexec);
+        directory = kopenat(at_fdcwd, as(leaf - 1 == p.at ? "/" : p.at), o_path | o_directory | o_cloexec);
         if (failed(directory)) return directory;
         t << "/proc/self/fd/" << static_cast<okl_u64>(directory) << "/" << leaf;
-        if (!t.ok) { sys(nr_close, directory); return -e_nametoolong; }
+        if (!t.ok) { ask(nr_close, directory); return -e_nametoolong; }
     }
     x[at] = as(&a);
     x[at + 1] = static_cast<okl_long>(3 + t.n);
-    const okl_long r = ask(n, x);
-    if (directory >= 0) sys(nr_close, directory);
+    const okl_long r = as_it_is(n, x);
+    if (directory >= 0) ask(nr_close, directory);
     return r;
 }
 
@@ -155,11 +155,11 @@ bool is(const char* outside, unsigned kind) {
 okl_long held_signals(okl_long* x, const interrupted* by) {
     if (x[3] != 8) return -e_inval;
     if (by == nullptr) {
-        if (x[1] == 0) return ask(c_rt_sigprocmask, x);
+        if (x[1] == 0) return as_it_is(c_rt_sigprocmask, x);
         ksigset set;
         copy(&set, reinterpret_cast<const void*>(x[1]), sizeof set);
         set &= ~kThis;
-        return sys(c_rt_sigprocmask, x[0], as(&set), x[2], x[3]);
+        return ask(c_rt_sigprocmask, x[0], as(&set), x[2], x[3]);
     }
     ksigset* const mask = by->held;
     const ksigset was = *mask;
@@ -191,7 +191,7 @@ okl_long own_stack(okl_long* x, const interrupted* by) {
         if ((next.flags & off) == 0) signal_stack(reinterpret_cast<okl_uptr>(next.at), next.bytes, true);
     }
     if (by == nullptr) {
-        if (const okl_long r = sys(c_sigaltstack, x[0] != 0 ? as(&next) : 0, as(&was)); failed(r)) return r;
+        if (const okl_long r = ask(c_sigaltstack, x[0] != 0 ? as(&next) : 0, as(&was)); failed(r)) return r;
     } else {
         was = *by->signals;
         const auto from = reinterpret_cast<okl_uptr>(was.at);
@@ -217,56 +217,64 @@ okl_long at_a_signal(okl_long* x) {
         if (x[2] != 0) copy(reinterpret_cast<void*>(x[2]), was, sizeof was);
         return 0;
     }
-    if (x[1] == 0) return ask(c_rt_sigaction, x);
+    if (x[1] == 0) return as_it_is(c_rt_sigaction, x);
     k_sigaction a;
     copy(&a, reinterpret_cast<const void*>(x[1]), sizeof a);
     a.mask &= ~kThis;
     x[1] = as(&a);
-    return ask(c_rt_sigaction, x);
+    return as_it_is(c_rt_sigaction, x);
 }
 // Those that hold other signals while they wait: `x[at]' is the set.
 okl_long waits_with(okl_long n, okl_long* x, int at) {
-    if (x[at] == 0) return ask(n, x);
+    if (x[at] == 0) return as_it_is(n, x);
     ksigset set;
     copy(&set, reinterpret_cast<const void*>(x[at]), sizeof set);
     set &= ~kThis;
     x[at] = as(&set);
-    return ask(n, x);
+    return as_it_is(n, x);
 }
 
 okl_long to_who_one_is(okl_long n, const okl_long* x) {
     const bool group = n == c_setgid || n == c_setregid || n == c_setresgid;
     const int  count = n == c_setresuid || n == c_setresgid ? 3 : n == c_setuid || n == c_setgid ? 1 : 2;
-    const unsigned me = static_cast<unsigned>(sys(group ? nr_getgid : nr_getuid));
+    const unsigned me = static_cast<unsigned>(ask(group ? nr_getgid : nr_getuid));
     for (int i = 0; i < count; ++i) if (static_cast<unsigned>(x[i]) != me && static_cast<unsigned>(x[i]) != ~0u) return -e_perm;
     return 0;
 }
 
 [[gnu::noinline]] okl_long where_one_is(okl_long into, okl_long room) {
     char outside[kName];
-    const okl_long r = sys(c_getcwd, as(outside), sizeof outside);
+    const okl_long r = ask(c_getcwd, as(outside), sizeof outside);
     if (failed(r)) return r;
     const okl_long k = told(outside, reinterpret_cast<char*>(into), static_cast<okl_uptr>(room));
     return failed(k) ? k : k + 1;
 }
 [[gnu::noinline]] okl_long start_at(okl_long* x) {
-    // Of a descriptor alone: by the name it has.
-    char link[32], outside[kName], name[kName];
+    char* const* const argv = reinterpret_cast<char* const*>(x[2]);
+    char* const* const envp = reinterpret_cast<char* const*>(x[3]);
+    char name[kName];
     if (!empty(x[1])) {
-        if (name_in(x[1])[0] == '/' || static_cast<int>(x[0]) == at_fdcwd) return start(name_in(x[1]), reinterpret_cast<char* const*>(x[2]), reinterpret_cast<char* const*>(x[3]));
-        return -e_nosys;
+        // Beneath a descriptor: by the name that has here.
+        if (name_in(x[1])[0] == '/' || static_cast<int>(x[0]) == at_fdcwd) return start(name_in(x[1]), argv, envp);
+        place p;
+        p.found = name;
+        if (const okl_long r = find(x[0], name_in(x[1]), (x[4] & kNoFollow) != 0 ? last::kept : last::followed, p); failed(r)) return r;
+        return start(name, argv, envp);
     }
-    text(link, sizeof link) << "/proc/self/fd/" << static_cast<okl_u64>(static_cast<unsigned>(x[0]));
-    const okl_long r = sys(c_readlinkat, at_fdcwd, as(link), as(outside), sizeof outside - 1);
+    // Of a descriptor alone: by the name its file has, or, where it has none here, by the descriptor's, which this image opens before it is
+    // another one.
+    char link[32], outside[kName];
+    text t(link, sizeof link);
+    t << "/proc/self/fd/" << static_cast<okl_u64>(static_cast<unsigned>(x[0]));
+    const okl_long r = ask(c_readlinkat, at_fdcwd, as(link), as(outside), sizeof outside - 1);
     if (failed(r)) return -e_badf;
     outside[r] = 0;
-    if (const okl_long k = told(outside, name, sizeof name); failed(k)) return -e_nosys;
-    return start(name, reinterpret_cast<char* const*>(x[2]), reinterpret_cast<char* const*>(x[3]));
+    return start(failed(told(outside, name, sizeof name)) ? link : name, argv, envp);
 }
 [[gnu::noinline]] okl_long link_of_descriptor(okl_long* x) {
     place p;
     if (const okl_long r = find(x[2], name_in(x[3]), last::kept, p); failed(r)) return r;
-    return p.read_only ? -e_rofs : sys(c_linkat, x[0], x[1], at_fdcwd, as(p.at), x[4]);
+    return p.read_only ? -e_rofs : ask(c_linkat, x[0], x[1], at_fdcwd, as(p.at), x[4]);
 }
 
 }  // namespace
@@ -278,21 +286,21 @@ okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
         case c_openat:   return open_(x[0], x[1], x[2], x[3]);
         case c_newfstatat: return stat_(x[0], x[1], x[2], x[3]);
         case c_statx:
-            if ((x[2] & kEmptyName) != 0 && (x[1] == 0 || empty(x[1]))) return ask(n, x);
+            if ((x[2] & kEmptyName) != 0 && (x[1] == 0 || empty(x[1]))) return as_it_is(n, x);
             return with(n, x, 0, 1, (x[2] & kNoFollow) != 0 ? last::kept : last::followed, false);
         case c_faccessat: x[3] = 0; [[fallthrough]];
         case c_faccessat2:
-            if ((x[3] & kEmptyName) != 0 && empty(x[1])) return ask(n, x);
+            if ((x[3] & kEmptyName) != 0 && empty(x[1])) return as_it_is(n, x);
             return with(n, x, 0, 1, (x[3] & kNoFollow) != 0 ? last::kept : last::followed, false);
         case c_readlinkat: return readlink_(x[0], x[1], x[2], x[3]);
         case c_mkdirat: case c_mknodat: case c_unlinkat: return with(n, x, 0, 1, last::kept, true);
         case c_fchmodat:  x[3] = 0; return with(n, x, 0, 1, last::followed, true);
         case c_fchmodat2: return with(n, x, 0, 1, (x[3] & kNoFollow) != 0 ? last::kept : last::followed, true);
         case c_fchownat:
-            if ((x[4] & kEmptyName) != 0 && empty(x[1])) return ask(n, x);
+            if ((x[4] & kEmptyName) != 0 && empty(x[1])) return as_it_is(n, x);
             return with(n, x, 0, 1, (x[4] & kNoFollow) != 0 ? last::kept : last::followed, true);
         case c_utimensat:
-            if (x[1] == 0) return ask(n, x);
+            if (x[1] == 0) return as_it_is(n, x);
             return with(n, x, 0, 1, (x[3] & kNoFollow) != 0 ? last::kept : last::followed, true);
         case c_renameat:  return two(c_renameat2, x[0], x[1], x[2], x[3], 0, last::kept, true);
         case c_renameat2: return two(n, x[0], x[1], x[2], x[3], x[4], last::kept, true);
@@ -327,23 +335,23 @@ okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
         case c_ppoll:          return waits_with(n, x, 3);
         case c_epoll_pwait: case c_epoll_pwait2: return waits_with(n, x, 4);
         case c_pselect6: {
-            if (x[5] == 0) return ask(n, x);
+            if (x[5] == 0) return as_it_is(n, x);
             okl_long pair[2];
             copy(pair, reinterpret_cast<const void*>(x[5]), sizeof pair);
             ksigset set;
             if (pair[0] != 0) { copy(&set, reinterpret_cast<const void*>(pair[0]), sizeof set); set &= ~kThis; pair[0] = as(&set); }
             x[5] = as(pair);
-            return ask(n, x);
+            return as_it_is(n, x);
         }
         // The descriptors every program of the start finds the others' names by, and starts them.
-        case c_close: return is_kept(x[0]) ? -e_badf : ask(n, x);
-        case c_dup3:  return is_kept(x[1]) ? -e_badf : ask(n, x);
+        case c_close: return is_kept(x[0]) ? -e_badf : as_it_is(n, x);
+        case c_dup3:  return is_kept(x[1]) ? -e_badf : as_it_is(n, x);
         case c_close_range: {
             const auto from = static_cast<unsigned>(x[0]), to = static_cast<unsigned>(x[1]), one = static_cast<unsigned>(kept);
-            if (from > one + 1 || to < one) return ask(n, x);
+            if (from > one + 1 || to < one) return as_it_is(n, x);
             okl_long r = 0;
-            if (from < one) r = sys(n, from, one - 1, x[2]);
-            if (!failed(r) && to > one + 1) r = sys(n, one + 2, to, x[2]);
+            if (from < one) r = ask(n, from, one - 1, x[2]);
+            if (!failed(r) && to > one + 1) r = ask(n, one + 2, to, x[2]);
             return r;
         }
         case c_setuid: case c_setgid: case c_setreuid: case c_setregid: case c_setresuid: case c_setresgid: return to_who_one_is(n, x);
@@ -352,7 +360,7 @@ okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
         case c_creat:  return open_(at_fdcwd, x[0], 01101, x[1]);
         case c_stat:   return stat_(at_fdcwd, x[0], x[1], 0);
         case c_lstat:  return stat_(at_fdcwd, x[0], x[1], kNoFollow);
-        case c_dup2:   return is_kept(x[1]) ? -e_badf : x[0] == x[1] ? (failed(sys(nr_fcntl, x[0], 1 /* F_GETFD */)) ? -e_badf : x[1]) : sys(nr_dup3, x[0], x[1], 0);
+        case c_dup2:   return is_kept(x[1]) ? -e_badf : x[0] == x[1] ? (failed(ask(nr_fcntl, x[0], 1 /* F_GETFD */)) ? -e_badf : x[1]) : ask(nr_dup3, x[0], x[1], 0);
         case c_readlink: return readlink_(at_fdcwd, x[0], x[1], x[2]);
         case c_rename: return two(c_renameat2, at_fdcwd, x[0], at_fdcwd, x[1], 0, last::kept, true);
         case c_link:   return two(c_linkat, at_fdcwd, x[0], at_fdcwd, x[1], 0, last::kept, false);

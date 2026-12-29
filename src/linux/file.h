@@ -1,6 +1,6 @@
 // A program's file: what the head of it says (ELF, 64 bits).
 #pragma once
-#include "../sys.h"
+#include "raw.h"
 
 namespace okl::lnx {
 
@@ -39,10 +39,10 @@ struct beginning {
         if (!is_ours(h, static_cast<okl_long>(n))) return nullptr;
         const okl_uptr bytes = h.part_count * sizeof(part);
         if (h.parts % alignof(part) == 0 && h.parts + bytes <= n) return reinterpret_cast<const part*>(at + h.parts);
-        return sys(nr_pread64, f, reinterpret_cast<okl_long>(all), static_cast<okl_long>(bytes), static_cast<okl_long>(h.parts)) == static_cast<okl_long>(bytes) ? all : nullptr;
+        return ask(nr_pread64, f, reinterpret_cast<okl_long>(all), static_cast<okl_long>(bytes), static_cast<okl_long>(h.parts)) == static_cast<okl_long>(bytes) ? all : nullptr;
     }
     okl_long read(okl_long f) {
-        const okl_long k = sys(nr_pread64, f, reinterpret_cast<okl_long>(at), sizeof at - 1, 0);
+        const okl_long k = ask(nr_pread64, f, reinterpret_cast<okl_long>(at), sizeof at - 1, 0);
         if (failed(k)) return k;
         n = static_cast<okl_uptr>(k);
         at[n] = 0;

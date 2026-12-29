@@ -173,13 +173,13 @@ near* near_to(okl_uptr at) {
         const okl_uptr by = static_cast<okl_uptr>((k + 1) / 2) * (kFurthest / 5);
         const okl_uptr hint = k == 0 ? 0 : k % 2 != 0 ? here + by : here > by ? here - by : 0;
         if (k != 0 && hint == 0) continue;
-        const okl_long r = mmap(static_cast<okl_long>(hint), static_cast<okl_long>(g_page), prot_read, map_private | map_anonymous, -1, 0);
+        const okl_long r = kmmap(static_cast<okl_long>(hint), static_cast<okl_long>(g_page), prot_read, map_private | map_anonymous, -1, 0);
         if (failed(r)) return nullptr;
         if (apart(static_cast<okl_uptr>(r), at) < kFurthest) {
             g_near[g_nears] = { static_cast<okl_uptr>(r), 0 };
             return &g_near[g_nears++];
         }
-        sys(nr_munmap, r, static_cast<okl_long>(g_page));
+        ask(nr_munmap, r, static_cast<okl_long>(g_page));
     }
     return nullptr;
 }
@@ -190,7 +190,7 @@ void change(okl_uptr after, okl_long n) {
     near* const p = near_to(from);
     if (p == nullptr) return;
     const okl_uptr page = from & ~(g_page - 1), at = p->at + p->used;
-    const okl_long made = mmap(0, static_cast<okl_long>(2 * g_page), prot_read | prot_write, map_private | map_anonymous, -1, 0);
+    const okl_long made = kmmap(0, static_cast<okl_long>(2 * g_page), prot_read | prot_write, map_private | map_anonymous, -1, 0);
     if (failed(made)) return;
     char* const parts = reinterpret_cast<char*>(made);
     char* const code = parts + g_page;
@@ -200,14 +200,14 @@ void change(okl_uptr after, okl_long n) {
     write_jump(code + (from - page), from, at);
     seen_by_instructions(parts, 2 * g_page);
     constexpr okl_long kOver = 3;    // MREMAP_MAYMOVE | MREMAP_FIXED
-    if (failed(sys(nr_mprotect, made, static_cast<okl_long>(2 * g_page), prot_read | prot_exec))
-        || failed(sys(c_mremap, as(parts), static_cast<okl_long>(g_page), static_cast<okl_long>(g_page), kOver, static_cast<okl_long>(p->at)))) {
-        sys(nr_munmap, made, static_cast<okl_long>(2 * g_page));
+    if (failed(ask(nr_mprotect, made, static_cast<okl_long>(2 * g_page), prot_read | prot_exec))
+        || failed(ask(c_mremap, as(parts), static_cast<okl_long>(g_page), static_cast<okl_long>(g_page), kOver, static_cast<okl_long>(p->at)))) {
+        ask(nr_munmap, made, static_cast<okl_long>(2 * g_page));
         return;
     }
     p->used += kPart;
-    if (failed(sys(c_mremap, as(code), static_cast<okl_long>(g_page), static_cast<okl_long>(g_page), kOver, static_cast<okl_long>(page))))
-        sys(nr_munmap, as(code), static_cast<okl_long>(g_page));
+    if (failed(ask(c_mremap, as(code), static_cast<okl_long>(g_page), static_cast<okl_long>(g_page), kOver, static_cast<okl_long>(page))))
+        ask(nr_munmap, as(code), static_cast<okl_long>(g_page));
 }
 
 }  // namespace

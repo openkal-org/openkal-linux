@@ -15,6 +15,7 @@ namespace {
 
 book* g_book = nullptr;
 const char* g_program = "";
+const char* g_beside = "";
 
 constexpr okl_uptr kSeen = 512;
 okl_u64 g_seen[kSeen];
@@ -67,6 +68,13 @@ struct line {
 };
 
 okl_long outside(const char* name, okl_uptr n, place& out) {
+    if (n != 0 && equal(name, g_beside)) {
+        copy(out.at, name, n + 1);
+        out.n = n;
+        out.read_only = true;
+        if (out.found != nullptr) copy(out.found, name, n + 1);
+        return 0;
+    }
     const grant* const g = of(name, n);
     if (g == nullptr) return -e_noent;
     line l{out.at, sizeof out.at};
@@ -105,6 +113,7 @@ const char* of_a_process(const char* name, okl_uptr n) {
 
 void use(book* b) { g_book = b; }
 void called(const char* name) { g_program = name; }
+void beside(const char* name) { g_beside = name; }
 const char* own_name() { return g_program; }
 book& shared() { return *g_book; }
 void changed() { __atomic_fetch_add(&g_book->links, 1, __ATOMIC_ACQ_REL); }
@@ -154,11 +163,11 @@ template <okl_uptr Room>
     if (name[0] != '/') {
         char here[Room];
         if (directory == at_fdcwd) {
-            if (const okl_long r = sys(nr_getcwd, reinterpret_cast<okl_long>(here), sizeof here); failed(r)) return r == -e_range ? kMore : r;
+            if (const okl_long r = ask(nr_getcwd, reinterpret_cast<okl_long>(here), sizeof here); failed(r)) return r == -e_range ? kMore : r;
         } else {
             char link[32];
             text(link, sizeof link) << "/proc/self/fd/" << static_cast<okl_u64>(static_cast<unsigned>(directory));
-            const okl_long r = sys(nr_readlinkat, at_fdcwd, reinterpret_cast<okl_long>(link), reinterpret_cast<okl_long>(here), sizeof here - 1);
+            const okl_long r = ask(nr_readlinkat, at_fdcwd, reinterpret_cast<okl_long>(link), reinterpret_cast<okl_long>(here), sizeof here - 1);
             if (failed(r)) return -e_badf;
             if (static_cast<okl_uptr>(r) == sizeof here - 1) return kMore;
             here[r] = 0;
@@ -212,7 +221,7 @@ template <okl_uptr Room>
         }
         if (const okl_long r = outside(done, at.n, out); failed(r)) return r;
         char target[Room];
-        okl_long r = sys(nr_readlinkat, at_fdcwd, reinterpret_cast<okl_long>(out.at), reinterpret_cast<okl_long>(target), sizeof target);
+        okl_long r = ask(nr_readlinkat, at_fdcwd, reinterpret_cast<okl_long>(out.at), reinterpret_cast<okl_long>(target), sizeof target);
         if (r == -e_inval) {    // it is none
             if (!ends) see(h);
             continue;
@@ -226,7 +235,7 @@ template <okl_uptr Room>
         if (static_cast<okl_uptr>(r) >= sizeof target) return kMore;
         // The program that runs is this one's to name: the kernel knows the loader.
         if (told_of_it != nullptr && equal(told_of_it, "exe")) {
-            const okl_long self = sys(nr_getpid);
+            const okl_long self = ask(nr_getpid);
             char mine[32];
             text(mine, sizeof mine) << "/proc/" << static_cast<okl_u64>(self) << "/";
             if (begins(done, at.n, mine, length(mine) - 1)) {

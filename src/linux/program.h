@@ -10,6 +10,7 @@
 //   direct.cpp  how one that is repeated comes without
 //   load.cpp    a program is started by another one, and laid out in this image
 //   begin.cpp   the first program of a start
+//   image.cpp   an image in such a start, which this image runs itself
 //
 // IT IS NO BOUNDARY. The program shares its memory with this and could jump into it. A start therefore claims that
 // names are found, and does not claim that nothing else is.
@@ -35,6 +36,12 @@ inline constexpr okl_uptr kPlace = 0x400000000;     // a phone's programs have 5
 inline constexpr char kRole[] = "openkal-linux-program=";
 const char* role(char** envp);
 [[noreturn]] void run(long* stack, const char* told);
+// The same where what is to be run is an image (openkal, clause 12): this program goes on as the loader it is, and its own calls find the
+// names of the start. False: it is no image, and `run' takes its place.
+bool runs_image(long* stack, const char* told);
+
+// Takes this image's value out of the environment the kernel laid on the stack.
+void out_of_the_environment(long* stack);
 
 // Starts `name' with this image, in the place of whoever calls: what `execve' does. It returns where that did not go.
 okl_long start(const char* name, char* const* argv, char* const* envp);

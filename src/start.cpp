@@ -141,7 +141,7 @@ extern "C" [[noreturn]] void __okl_start_c(long* sp) {
     char** argv = reinterpret_cast<char**>(sp + 1);
     char** envp = argv + argc + 1;
 #if defined(OKL_LINUX_PROGRAMS)
-    if (const char* const told = okl::lnx::role(envp)) okl::lnx::run(sp, told);
+    if (const char* const told = okl::lnx::role(envp); told != nullptr && !okl::lnx::runs_image(sp, told)) okl::lnx::run(sp, told);
 #endif
     okl::record(argc, argv, envp);
     okl::refused::answer_from_now_on();

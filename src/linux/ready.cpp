@@ -55,7 +55,7 @@ bool wanted(okl_long n, bool loader) {
     return answered_here(static_cast<okl_ulong>(n)) && (loader || (n != c_mmap && n != c_mprotect));
 }
 
-struct gone { okl_long at; okl_uptr bytes; ~gone() { if (!failed(at)) sys(nr_munmap, at, static_cast<okl_long>(bytes)); } };
+struct gone { okl_long at; okl_uptr bytes; ~gone() { if (!failed(at)) ask(nr_munmap, at, static_cast<okl_long>(bytes)); } };
 
 // False: it is left as it is.
 bool make(okl_long file, bool laid_here, prepared& out) {
@@ -77,9 +77,9 @@ bool make(okl_long file, bool laid_here, prepared& out) {
     const okl_uptr before = code->at & (page - 1), bytes = (code->in_file + before + page - 1) & ~(page - 1), from = code->offset - before, start = code->at - before;
     if (bytes > kMost) return false;
 
-    const gone text{ mmap(0, static_cast<okl_long>(bytes), prot_read, map_private, file, static_cast<okl_i64>(from)), bytes };
+    const gone text{ kmmap(0, static_cast<okl_long>(bytes), prot_read, map_private, file, static_cast<okl_i64>(from)), bytes };
     const okl_uptr list_from = h.sections & ~static_cast<okl_u64>(page - 1), list_bytes = h.sections - list_from + h.section_count * sizeof(section);
-    const gone list{ mmap(0, static_cast<okl_long>(list_bytes), prot_read, map_private, file, static_cast<okl_i64>(list_from)), list_bytes };
+    const gone list{ kmmap(0, static_cast<okl_long>(list_bytes), prot_read, map_private, file, static_cast<okl_i64>(list_from)), list_bytes };
     if (failed(text.at) || failed(list.at)) return false;
     const auto* const sections = reinterpret_cast<const section*>(list.at + static_cast<okl_long>(h.sections - list_from));
 
@@ -104,8 +104,8 @@ bool make(okl_long file, bool laid_here, prepared& out) {
 
     book& all_of_it = shared();
     const okl_uptr at = (__atomic_load_n(&all_of_it.end, __ATOMIC_ACQUIRE) + page - 1) & ~(page - 1);
-    if (failed(sys(nr_ftruncate, all_of_it.kept, static_cast<okl_long>(at + bytes + parts)))) return false;
-    const gone made{ mmap(0, static_cast<okl_long>(bytes + parts), prot_read | prot_write, map_shared, all_of_it.kept, static_cast<okl_i64>(at)), bytes + parts };
+    if (failed(ask(nr_ftruncate, all_of_it.kept, static_cast<okl_long>(at + bytes + parts)))) return false;
+    const gone made{ kmmap(0, static_cast<okl_long>(bytes + parts), prot_read | prot_write, map_shared, all_of_it.kept, static_cast<okl_i64>(at)), bytes + parts };
     if (failed(made.at)) return false;
     char* const to = reinterpret_cast<char*>(made.at);
     // The file ends within its last page, and what is behind it there reads as nothing.
@@ -172,11 +172,11 @@ int ready(okl_long file, const kstat& st) { return is_ready(file, st, true); }
 const replaced& of_ready(int number) { return shared().files[number].is; }
 
 okl_long mapped(okl_long* x) {
-    const okl_long r = sys(c_mmap, x[0], x[1], x[2], x[3], x[4], x[5]);
+    const okl_long r = ask(c_mmap, x[0], x[1], x[2], x[3], x[4], x[5]);
     const int file = static_cast<int>(x[4]);
     if (failed(r) || (x[2] & (prot_exec | prot_write)) != prot_exec || (x[3] & map_private) == 0 || (x[3] & map_anonymous) != 0 || file < 0) return r;
     kstat st{};
-    if (failed(fstat(file, &st)) || (st.mode & 0170000) != 0100000) return r;
+    if (failed(kfstat(file, &st)) || (st.mode & 0170000) != 0100000) return r;
     const int i = is_ready(file, st, false);
     if (i < 0) return r;
     const replaced& it = of_ready(i);
@@ -191,24 +191,24 @@ okl_long mapped(okl_long* x) {
         const okl_uptr k = __atomic_fetch_add(&g_count, 1, __ATOMIC_ACQ_REL);
         if (k >= kLaid) return r;
         g_laid[k] = parts;
-        if (failed(mmap(static_cast<okl_long>(parts.at), static_cast<okl_long>(parts.bytes), prot_read | prot_exec, map_private | map_fixed, shared().kept, it.at + static_cast<okl_long>(it.bytes)))) return r;
+        if (failed(kmmap(static_cast<okl_long>(parts.at), static_cast<okl_long>(parts.bytes), prot_read | prot_exec, map_private | map_fixed, shared().kept, it.at + static_cast<okl_long>(it.bytes)))) return r;
     }
-    mmap(r, static_cast<okl_long>(it.bytes), x[2], map_private | map_fixed, shared().kept, it.at);    // or it stays the file's
+    kmmap(r, static_cast<okl_long>(it.bytes), x[2], map_private | map_fixed, shared().kept, it.at);    // or it stays the file's
     return r;
 }
 
 okl_long forbidden(okl_long* x) {
-    if (x[2] != prot_none) return sys(c_mprotect, x[0], x[1], x[2]);
+    if (x[2] != prot_none) return ask(c_mprotect, x[0], x[1], x[2]);
     okl_uptr from = static_cast<okl_uptr>(x[0]);
     const okl_uptr to = from + static_cast<okl_uptr>(x[1]);
     const okl_uptr n = __atomic_load_n(&g_count, __ATOMIC_ACQUIRE);
     for (okl_uptr i = 0; i < n && i < kLaid; ++i) {
         const laid_parts& p = g_laid[i];
         if (p.at < from || p.at + p.bytes > to) continue;
-        if (p.at > from) if (const okl_long r = sys(c_mprotect, static_cast<okl_long>(from), static_cast<okl_long>(p.at - from), prot_none); failed(r)) return r;
+        if (p.at > from) if (const okl_long r = ask(c_mprotect, static_cast<okl_long>(from), static_cast<okl_long>(p.at - from), prot_none); failed(r)) return r;
         from = p.at + p.bytes;
     }
-    return from < to ? sys(c_mprotect, static_cast<okl_long>(from), static_cast<okl_long>(to - from), prot_none) : 0;
+    return from < to ? ask(c_mprotect, static_cast<okl_long>(from), static_cast<okl_long>(to - from), prot_none) : 0;
 }
 
 }  // namespace okl::lnx

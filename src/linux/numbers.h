@@ -1,6 +1,6 @@
 // The calls that are answered here, by their numbers on the two architectures that have this.
 #pragma once
-#include "../sys.h"
+#include "raw.h"
 
 namespace okl::lnx {
 

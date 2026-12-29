@@ -43,7 +43,10 @@ using okl_uptr  = __UINTPTR_TYPE__;
 namespace okl {
 
 // --- the calling convention ------------------------------------------------
-
+//
+// `ask' asks the kernel. `sys' is the same everywhere but in a loader of Linux programs that runs an image where the kernel gives no
+// namespace (linux/program.h): there a call with a name is answered by the names of the image's start.
+#define sys ask
 #if defined(__x86_64__)
 
 // EVERY ARGUMENT REGISTER IS AN IN/OUT OPERAND (0.18). The kernel preserves
@@ -480,6 +483,20 @@ enum : okl_long {
 #else
 #error "openkal-linux supports x86_64, aarch64, riscv64 and i386"
 #endif
+#undef sys
+
+#if defined(OKL_LINUX_PROGRAMS)
+}  // namespace okl
+#include "linux/asked.h"
+namespace okl {
+#endif
+template <class... A>
+[[gnu::always_inline]] inline okl_long sys(okl_long n, const A&... a) {
+#if defined(OKL_LINUX_PROGRAMS)
+    if (lnx::carries_a_name(n) && __builtin_expect(lnx::g_image, 0)) return lnx::asked_by_the_image(n, { static_cast<okl_long>(a)... });
+#endif
+    return ask(n, static_cast<okl_long>(a)...);
+}
 
 // Calls added since every architecture takes one number (kernel 5.1 and later).
 enum : okl_long {

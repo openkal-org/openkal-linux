@@ -400,6 +400,8 @@ trial attempt() {
     return sys(okl::nr_fsopen, as("overlay"), 1 /* CLOEXEC */) == -okl::e_nodev ? no_overlay : a_mount;
 }
 int attempt_and_end(void* by_the_helper) {
+    // Of a group of its own: whoever lists the programs of the unit this one is in is not to find a trial among them (clause 7.18).
+    sys(okl::nr_setpgid, 0, 0);
     if (by_the_helper != nullptr) {
         char* argv[] = { const_cast<char*>("openkal-start"), const_cast<char*>("probe"), nullptr };
         okl::replace(okl::nr_execve, as(kHelper), as(argv), as(argv + 2));
@@ -542,7 +544,7 @@ okl_long copy_of(const char* name, okl_long flags) {
 
 okl_u32 available() {
     const way w = chosen();
-    if (w == mapped) return names;
+    if (w == mapped) return names | images;    // the loader of the programs is this image, which runs an image as well (linux/load.cpp)
     if (w != own_way && w != helped) return 0;
     // From Linux 6.7 a list of program formats is a user namespace's own.
     return names | confine | network | (kernel_from(6, 7) ? images : 0u);
