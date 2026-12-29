@@ -8,6 +8,10 @@
 // WHAT IS WRITTEN IS NEVER WRITTEN WHERE IT RUNS: a page is copied, changed, made executable and moved over the one it replaces. No
 // page can be written and run at once, no thread sees half of a change, and Android forbids changing a file's page in place.
 //
+// A SIGNAL OF THE PROGRAM'S MAY COME while its call is answered here, and its handler finds the registers as they are then. A program of Go
+// has the routine that runs in x28, always, and its handler reads it: on aarch64 a loader is compiled without that register
+// (`-ffixed-x28').
+//
 // THIS UNIT USES NO REGISTER OF THE VECTOR UNIT (mcpp.toml, `-mgeneral-regs-only'): some of it runs before those are kept.
 #if defined(OKL_LINUX_PROGRAMS)
 #include "direct.h"

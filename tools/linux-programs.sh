@@ -16,7 +16,7 @@ flags=(--target="$arch-linux-musl" -std=c++23 -O2 -g -ffreestanding -fno-excepti
 # Where it lies is kPlace. A weak function that is not there is at 0, which no call from there reaches: it is asked for through a table.
 case "$arch" in
     x86_64)  place=0x550000000000; flags+=(-fno-plt) ;;
-    aarch64) place=0x400000000;    flags+=(-mno-outline-atomics) ;;
+    aarch64) place=0x400000000;    flags+=(-mno-outline-atomics -ffixed-x28) ;;    # x28: src/linux/direct.cpp
     *)       echo "no such thing on $arch" >&2; exit 2 ;;
 esac
 made=()
@@ -30,4 +30,5 @@ for f in "$here"/src/*.cpp "$here"/src/linux/*.cpp "$here"/tests/arch/library.cp
     [ "$(jobs -r | wc -l)" -lt 6 ] || wait -n
 done
 wait
-"$llvm/ld.lld" -static -e _start --image-base=$place -o "$into" "${made[@]}"
+# Before version 20 lld makes a comparison with an address one with its lower half (x86_64): it is told to leave such things as they are.
+"$llvm/ld.lld" -static -e _start --no-relax --image-base=$place -o "$into" "${made[@]}"
