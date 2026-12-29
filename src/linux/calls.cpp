@@ -5,6 +5,7 @@
 #if defined(OKL_LINUX_PROGRAMS)
 #include "numbers.h"
 #include "direct.h"
+#include "ready.h"
 
 namespace okl::lnx {
 namespace {
@@ -312,6 +313,8 @@ okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
         case c_connect: return with_socket(n, x, 1, false);
         case c_bind:    return with_socket(n, x, 1, true);
         case c_sendto:  return with_socket(n, x, 4, false);
+        case c_mmap:     return mapped(x);       // these two of what lays programs out alone: no signal is raised at them
+        case c_mprotect: return forbidden(x);
         case c_rt_sigaction:   return at_a_signal(x);
         case c_rt_sigprocmask: return held_signals(x, by);
         case c_sigaltstack:    return own_stack(x, by);

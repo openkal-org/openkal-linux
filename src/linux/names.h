@@ -18,13 +18,26 @@ struct grant {
     okl_u32 source, m;       // where it is outside, likewise
     okl_u32 read_only;
 };
+// A file whose calls are replaced already (ready.h).
+struct replaced { okl_uptr from, bytes; okl_long at; okl_uptr parts, near; };
+struct prepared {
+    okl_u64  device, node, size, changed;    // which file it is
+    okl_u32  state, met;
+    bool     laid_here;                      // by this image, or by a library's loader
+    replaced is;
+};
+inline constexpr okl_uptr kPrepared = 64;
+
 struct book {
     okl_u32 size, version;
     okl_u32 links;           // counted up where a name may have become a link (`changed')
     int     kept;
     okl_u32 held;            // whether the filter is on
     okl_u32 count;
-    grant   all[kGrants];
+    int     making;          // one file is made ready at a time
+    okl_u64 end;             // of what is written behind this
+    grant    all[kGrants];
+    prepared files[kPrepared];
     const char* text(okl_u32 at) const { return reinterpret_cast<const char*>(this) + at; }
 };
 inline constexpr okl_u32 kVersion = 1;

@@ -42,6 +42,7 @@ void begin(const view::order& o, char** argv, char** envp) {
     b->version = kVersion;
     b->kept = static_cast<int>(kept);
     b->count = o.count;
+    b->end = bytes;
     okl_u32 at = sizeof(book);
     const auto written = [&](const char* s, okl_u32& where, okl_u32& n) {
         okl_uptr k = length(s);

@@ -22,6 +22,18 @@ void again(okl_uptr after, okl_long n);
 
 okl_uptr page_size();    // load.cpp
 
+// WHAT A PLACE JUMPS TO, `kPart' bytes for each, and the jump. Only how far they are from each other counts, so the numbers may be from
+// anywhere. `after': where the program goes on.
+inline constexpr okl_uptr kPart = 64;
+#if defined(__x86_64__)
+inline constexpr okl_uptr kFurthest = okl_uptr{1} << 30;
+#else
+inline constexpr okl_uptr kFurthest = okl_uptr{120} << 20;
+#endif
+void write_part(char* to, okl_uptr at, okl_uptr after, okl_long n);
+void write_jump(char* to, okl_uptr from, okl_uptr there);
+void seen_by_instructions(char* at, okl_uptr n);
+
 // Whether call `n' is one of those that are answered here, in some cases at least.
 bool answered_here(okl_ulong n);
 

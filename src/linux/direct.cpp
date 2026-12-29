@@ -68,7 +68,7 @@ struct set {
             c_mknodat, c_renameat, c_renameat2, c_linkat, c_symlinkat, c_fchmodat, c_fchmodat2, c_fchownat, c_utimensat, c_truncate, c_statfs,
             c_getxattr, c_lgetxattr, c_listxattr, c_llistxattr, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_inotify_add_watch,
             c_connect, c_bind, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_openat2, c_clone3,
-            c_io_uring_setup, c_sigaltstack, c_ppoll, c_epoll_pwait, c_epoll_pwait2, c_pselect6, c_sendto, c_close, c_dup3, c_close_range,
+            c_io_uring_setup, c_sigaltstack, c_ppoll, c_epoll_pwait, c_epoll_pwait2, c_pselect6, c_sendto, c_close, c_dup3, c_close_range, c_mmap, c_mprotect,
 #if defined(__x86_64__)
             c_open, c_stat, c_lstat, c_access, c_readlink, c_creat, c_rename, c_mkdir, c_rmdir, c_link, c_unlink, c_symlink, c_chmod,
             c_chown, c_lchown, c_utime, c_utimes, c_futimesat, c_mknod, c_dup2,
@@ -83,7 +83,6 @@ constexpr set kAnswered;
 
 extern "C" [[gnu::visibility("hidden")]] void okl_lnx_enter();
 
-constexpr okl_uptr kPart = 64;       // of one place: what it jumps to
 struct near { okl_uptr at, used; };  // a page of them
 near     g_near[64];
 okl_uptr g_nears = 0;
@@ -96,8 +95,6 @@ counted g_counted[256];
 void put(char* to, const void* from, okl_uptr n) { for (okl_uptr i = 0; i < n; ++i) to[i] = static_cast<const char*>(from)[i]; }
 
 #if defined(__x86_64__)
-constexpr okl_uptr kReach = okl_uptr{1} << 30;
-void seen_by_instructions(char*, okl_uptr) {}
 // Where the change begins; 0: this place is left as it is.
 okl_uptr begins(okl_uptr after, okl_long n) {
     const auto* const s = reinterpret_cast<const unsigned char*>(after - 7);
@@ -105,13 +102,17 @@ okl_uptr begins(okl_uptr after, okl_long n) {
     const int number = s[1] | s[2] << 8 | s[3] << 16 | s[4] << 24;
     return number == n ? after - 7 : 0;
 }
-void jump(char* to, okl_uptr from, okl_uptr there) {
+
+}  // namespace
+
+void seen_by_instructions(char*, okl_uptr) {}
+void write_jump(char* to, okl_uptr from, okl_uptr there) {
     const int by = static_cast<int>(there - (from + 5));
     to[0] = static_cast<char>(0xe9);
     put(to + 1, &by, 4);
 }
 //  0  mov $n,%eax   5  movabs $okl_lnx_enter,%r11   15  lea 25(here),%rcx   22  jmp *%r11   25  syscall   27  jmp after
-void part(char* to, okl_uptr at, okl_uptr after, okl_long n) {
+void write_part(char* to, okl_uptr at, okl_uptr after, okl_long n) {
     const int number = static_cast<int>(n), three = 3;
     const okl_uptr enter = reinterpret_cast<okl_uptr>(&okl_lnx_enter);
     put(to, "\xb8", 1); put(to + 1, &number, 4);
@@ -119,10 +120,14 @@ void part(char* to, okl_uptr at, okl_uptr after, okl_long n) {
     put(to + 15, "\x48\x8d\x0d", 3); put(to + 18, &three, 4);
     put(to + 22, "\x41\xff\xe3", 3);
     put(to + 25, "\x0f\x05", 2);
-    jump(to + 27, at + 27, after);
+    write_jump(to + 27, at + 27, after);
 }
 #else
-constexpr okl_uptr kReach = okl_uptr{120} << 20;
+okl_uptr begins(okl_uptr after, okl_long) { return *reinterpret_cast<const okl_u32*>(after - 4) == 0xd4000001u ? after - 4 : 0; }
+okl_u32 branch(okl_uptr from, okl_uptr there) { return 0x14000000u | (static_cast<okl_u32>(static_cast<okl_long>(there - from) >> 2) & 0x03ffffffu); }
+
+}  // namespace
+
 void seen_by_instructions(char* at, okl_uptr n) {
     okl_u64 kind;
     __asm__("mrs %0,ctr_el0" : "=r"(kind));
@@ -132,10 +137,8 @@ void seen_by_instructions(char* at, okl_uptr n) {
     if (!(kind >> 29 & 1)) for (okl_uptr p = from & ~(code - 1); p < to; p += code) __asm__ __volatile__("ic ivau,%0" : : "r"(p) : "memory");
     __asm__ __volatile__("dsb ish\n isb" : : : "memory");
 }
-okl_uptr begins(okl_uptr after, okl_long) { return *reinterpret_cast<const okl_u32*>(after - 4) == 0xd4000001u ? after - 4 : 0; }
-okl_u32 branch(okl_uptr from, okl_uptr there) { return 0x14000000u | (static_cast<okl_u32>(static_cast<okl_long>(there - from) >> 2) & 0x03ffffffu); }
-void jump(char* to, okl_uptr from, okl_uptr there) { const okl_u32 b = branch(from, there); put(to, &b, 4); }
-void part(char* to, okl_uptr at, okl_uptr after, okl_long) {
+void write_jump(char* to, okl_uptr from, okl_uptr there) { const okl_u32 b = branch(from, there); put(to, &b, 4); }
+void write_part(char* to, okl_uptr at, okl_uptr after, okl_long) {
     const okl_u32 code[12] = {
         0xd10083ff,               // sub sp,sp,#32
         0xa9007bfd,               // stp x29,x30,[sp]
@@ -156,21 +159,23 @@ void part(char* to, okl_uptr at, okl_uptr after, okl_long) {
 }
 #endif
 
+namespace {
+
 okl_uptr apart(okl_uptr a, okl_uptr b) { return a > b ? a - b : b - a; }
 
 // A page for the parts of places near `at' that has room for one more.
 near* near_to(okl_uptr at) {
-    for (okl_uptr i = 0; i < g_nears; ++i) if (apart(g_near[i].at, at) < kReach && g_near[i].used + kPart <= g_page) return &g_near[i];
+    for (okl_uptr i = 0; i < g_nears; ++i) if (apart(g_near[i].at, at) < kFurthest && g_near[i].used + kPart <= g_page) return &g_near[i];
     if (g_nears == sizeof g_near / sizeof g_near[0]) return nullptr;
     // Where the kernel lays things by itself is near the program's libraries; for what is laid elsewhere some places are tried.
     const okl_uptr here = at & ~(g_page - 1);
     for (int k = 0; k < 9; ++k) {
-        const okl_uptr by = static_cast<okl_uptr>((k + 1) / 2) * (kReach / 5);
+        const okl_uptr by = static_cast<okl_uptr>((k + 1) / 2) * (kFurthest / 5);
         const okl_uptr hint = k == 0 ? 0 : k % 2 != 0 ? here + by : here > by ? here - by : 0;
         if (k != 0 && hint == 0) continue;
         const okl_long r = mmap(static_cast<okl_long>(hint), static_cast<okl_long>(g_page), prot_read, map_private | map_anonymous, -1, 0);
         if (failed(r)) return nullptr;
-        if (apart(static_cast<okl_uptr>(r), at) < kReach) {
+        if (apart(static_cast<okl_uptr>(r), at) < kFurthest) {
             g_near[g_nears] = { static_cast<okl_uptr>(r), 0 };
             return &g_near[g_nears++];
         }
@@ -190,9 +195,9 @@ void change(okl_uptr after, okl_long n) {
     char* const parts = reinterpret_cast<char*>(made);
     char* const code = parts + g_page;
     __builtin_memcpy(parts, reinterpret_cast<const void*>(p->at), p->used);
-    part(parts + p->used, at, after, n);
+    write_part(parts + p->used, at, after, n);
     for (okl_uptr i = 0; i < g_page / sizeof(okl_uptr); ++i) reinterpret_cast<okl_uptr*>(code)[i] = reinterpret_cast<const okl_uptr*>(page)[i];
-    jump(code + (from - page), from, at);
+    write_jump(code + (from - page), from, at);
     seen_by_instructions(parts, 2 * g_page);
     constexpr okl_long kOver = 3;    // MREMAP_MAYMOVE | MREMAP_FIXED
     if (failed(sys(nr_mprotect, made, static_cast<okl_long>(2 * g_page), prot_read | prot_exec))

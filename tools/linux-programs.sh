@@ -30,5 +30,7 @@ for f in "$here"/src/*.cpp "$here"/src/linux/*.cpp "$here"/tests/arch/library.cp
     [ "$(jobs -r | wc -l)" -lt 6 ] || wait -n
 done
 wait
-# Before version 20 lld makes a comparison with an address one with its lower half (x86_64): it is told to leave such things as they are.
-"$llvm/ld.lld" -static -e _start --no-relax --image-base=$place -o "$into" "${made[@]}"
+# lld up to 18 makes a comparison with an address one with its lower half (x86_64; mcpp-community/mcpp#1027, UP-28): it is told to leave
+# such things as they are.
+# In two parts, for each is mapped at every start.
+"$llvm/ld.lld" -static -e _start --no-relax --no-rosegment -z norelro --image-base=$place -o "$into" "${made[@]}"

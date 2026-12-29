@@ -16,7 +16,7 @@ enum : okl_long {
     c_mknodat = 259, c_fchownat = 260, c_newfstatat = 262, c_unlinkat = 263, c_renameat = 264, c_linkat = 265, c_symlinkat = 266,
     c_readlinkat = 267, c_fchmodat = 268, c_faccessat = 269, c_utimensat = 280, c_renameat2 = 316, c_execve = 59, c_execveat = 322, c_statx = 332,
     c_connect = 42, c_bind = 49, c_sendto = 44, c_name_to_handle_at = 303, c_rt_sigaction = 13, c_rt_sigprocmask = 14, c_rt_sigsuspend = 130,
-    c_mremap = 25, c_sigaltstack = 131, c_ppoll = 271, c_pselect6 = 270, c_epoll_pwait = 281, c_close = 3, c_dup3 = 292,
+    c_mmap = 9, c_mprotect = 10, c_mremap = 25, c_sigaltstack = 131, c_ppoll = 271, c_pselect6 = 270, c_epoll_pwait = 281, c_close = 3, c_dup3 = 292,
     c_setuid = 105, c_setgid = 106, c_setreuid = 113, c_setregid = 114, c_setresuid = 117, c_setresgid = 119,
 #else
     c_truncate = 45, c_getcwd = 17, c_chdir = 49, c_statfs = 43, c_setxattr = 5, c_lsetxattr = 6, c_getxattr = 8, c_lgetxattr = 9,
@@ -24,7 +24,7 @@ enum : okl_long {
     c_mknodat = 33, c_fchownat = 54, c_newfstatat = 79, c_unlinkat = 35, c_renameat = 38, c_linkat = 37, c_symlinkat = 36,
     c_readlinkat = 78, c_fchmodat = 53, c_faccessat = 48, c_utimensat = 88, c_renameat2 = 276, c_execve = 221, c_execveat = 281, c_statx = 291,
     c_connect = 203, c_bind = 200, c_sendto = 206, c_name_to_handle_at = 264, c_rt_sigaction = 134, c_rt_sigprocmask = 135, c_rt_sigsuspend = 133,
-    c_mremap = 216, c_sigaltstack = 132, c_ppoll = 73, c_pselect6 = 72, c_epoll_pwait = 22, c_close = 57, c_dup3 = 24,
+    c_mmap = 222, c_mprotect = 226, c_mremap = 216, c_sigaltstack = 132, c_ppoll = 73, c_pselect6 = 72, c_epoll_pwait = 22, c_close = 57, c_dup3 = 24,
     c_setuid = 146, c_setgid = 144, c_setreuid = 145, c_setregid = 143, c_setresuid = 147, c_setresgid = 149,
 #endif
 };

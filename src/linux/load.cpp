@@ -1,7 +1,8 @@
 // A program is started, and laid out in this image as the kernel would have laid it out (program.h).
 #if defined(OKL_LINUX_PROGRAMS)
+#include "file.h"
 #include "numbers.h"
-#include "program.h"
+#include "ready.h"
 #include "../refused.h"
 
 namespace okl::lnx {
@@ -9,28 +10,6 @@ namespace {
 
 template <class T> okl_long as(T* p) { return reinterpret_cast<okl_long>(p); }
 
-struct header {
-    unsigned char mark[16];
-    unsigned short type, machine;
-    unsigned version;
-    okl_u64 entry, parts, sections;
-    unsigned flags;
-    unsigned short size, part_size, part_count, section_size, section_count, names;
-};
-struct part { unsigned type, flags; okl_u64 offset, at, physical, in_file, in_memory, align; };
-constexpr unsigned kLoaded = 1, kInterpreter = 3;
-constexpr unsigned short kFixed = 2, kAnywhere = 3;
-#if defined(__x86_64__)
-constexpr unsigned short kMachine = 62;
-#else
-constexpr unsigned short kMachine = 183;
-#endif
-constexpr int kParts = 64;
-
-bool is_ours(const header& h, okl_long read) {
-    return read >= static_cast<okl_long>(sizeof h) && h.mark[0] == 0x7f && h.mark[1] == 'E' && h.mark[2] == 'L' && h.mark[3] == 'F' && h.mark[4] == 2
-        && h.machine == kMachine && (h.type == kFixed || h.type == kAnywhere) && h.part_size == sizeof(part) && h.part_count != 0 && h.part_count <= kParts;
-}
 constexpr okl_long kNoWait = 04000;    // O_NONBLOCK: a pipe with a name is no program, and is not waited for
 // Asked with `not a link' at once; what is one is gone through then.
 okl_long opened(const char* name, place& p) {
@@ -39,29 +18,6 @@ okl_long opened(const char* name, place& p) {
     if (const okl_long r = find(at_fdcwd, name, last::followed, p); failed(r)) return r;
     return openat(at_fdcwd, as(p.at), o_rdonly | o_cloexec | kNoWait);
 }
-
-// The beginning of a program's file, in which its parts are told as a rule: what is asked for with one call.
-struct beginning {
-    alignas(8) char at[1024];
-    okl_uptr        n = 0;
-    part            all[kParts];
-    const header& head() const { return *reinterpret_cast<const header*>(at); }
-    // Its parts; nullptr: it is no program of this machine.
-    const part* parts(okl_long f) {
-        const header& h = head();
-        if (!is_ours(h, static_cast<okl_long>(n))) return nullptr;
-        const okl_uptr bytes = h.part_count * sizeof(part);
-        if (h.parts % alignof(part) == 0 && h.parts + bytes <= n) return reinterpret_cast<const part*>(at + h.parts);
-        return sys(nr_pread64, f, as(all), static_cast<okl_long>(bytes), static_cast<okl_long>(h.parts)) == static_cast<okl_long>(bytes) ? all : nullptr;
-    }
-    okl_long read(okl_long f) {
-        const okl_long k = sys(nr_pread64, f, as(at), sizeof at - 1, 0);
-        if (failed(k)) return k;
-        n = static_cast<okl_uptr>(k);
-        at[n] = 0;
-        return k;
-    }
-};
 
 [[noreturn]] void ends(const char* what, const char* name) {
     char b[kName + 128];
@@ -75,7 +31,8 @@ struct beginning {
 okl_uptr g_page = 4096;
 struct laid { okl_uptr moved, entry, parts; okl_long count; bool interpreted; };
 
-void lay(okl_long f, const char* name, laid& out) {
+// `number': of those that are ready, or -1.
+void lay(okl_long f, int number, const char* name, laid& out) {
     const okl_uptr page = g_page;
     beginning b;
     const part* const all = failed(b.read(f)) ? nullptr : b.parts(f);
@@ -94,36 +51,49 @@ void lay(okl_long f, const char* name, laid& out) {
     if (high == 0) ends("has nothing to be laid out", name);
     low &= ~static_cast<okl_u64>(page - 1);
     high = (high + page - 1) & ~static_cast<okl_u64>(page - 1);
-    const okl_uptr bytes = high - low;
+    const replaced* const made = number < 0 ? nullptr : &of_ready(number);
+    const okl_uptr bytes = high - low + (made != nullptr ? made->parts : 0);
+    const auto kinds = [](const part& p) { return ((p.flags & 4) ? prot_read : 0) | ((p.flags & 2) ? prot_write : 0) | ((p.flags & 1) ? prot_exec : 0); };
+    // THE FIRST PART IS MAPPED AS LONG AS THE WHOLE, and so keeps the place of the others, which are laid over it; each mapping is paid for
+    // by every start. What none of them covers is given back.
     out.moved = 0;
-    if (h.type == kAnywhere) {
-        // As much more as its alignment may take, and what is too much given back.
-        const okl_uptr more = align > page ? align : 0;
-        const okl_long r = mmap(0, static_cast<okl_long>(bytes + more), 0, map_private | map_anonymous | 0x4000, -1, 0);
-        if (failed(r)) ends("there is no room for it", name);
-        const okl_uptr at = (static_cast<okl_uptr>(r) + (more != 0 ? align - 1 : 0)) & ~(align - 1);
-        if (at > static_cast<okl_uptr>(r)) sys(nr_munmap, r, static_cast<okl_long>(at - static_cast<okl_uptr>(r)));
-        if (at + bytes < static_cast<okl_uptr>(r) + bytes + more) sys(nr_munmap, static_cast<okl_long>(at + bytes), static_cast<okl_long>(static_cast<okl_uptr>(r) + more - at));
-        out.moved = at - low;
-    } else {
-        const okl_long r = mmap(static_cast<okl_long>(low), static_cast<okl_long>(bytes), 0, map_private | map_anonymous | 0x4000 | 0x100000 /* MAP_FIXED_NOREPLACE */, -1, 0);
-        if (failed(r) || static_cast<okl_u64>(r) != low) ends("its place is taken", name);
-    }
     out.parts = 0;
+    okl_uptr covered = 0;    // up to where
     for (int i = 0; i < h.part_count; ++i) {
         const part& p = all[i];
         if (p.type != kLoaded) continue;
-        const okl_long prot = ((p.flags & 4) ? prot_read : 0) | ((p.flags & 2) ? prot_write : 0) | ((p.flags & 1) ? prot_exec : 0);
-        const okl_uptr at = out.moved + p.at, before = at & (page - 1), end = at + p.in_file, all_end = at + p.in_memory;
-        okl_uptr filled = at - before;
+        const okl_long prot = kinds(p);
+        const bool     code = made != nullptr && (p.flags & 1) != 0;
+        const okl_uptr before = p.at & (page - 1);
+        const bool first = covered == 0;
+        const okl_uptr more = first && h.type == kAnywhere && align > page ? align : 0;
+        const okl_uptr mapped = first ? bytes + more : p.in_file + before;
+        okl_uptr at = out.moved + p.at - before;
+        if (first && p.in_file == 0) ends("begins with nothing", name);
         if (p.in_file != 0) {
-            if (failed(mmap(static_cast<okl_long>(at - before), static_cast<okl_long>(p.in_file + before), prot, map_private | map_fixed, f, static_cast<okl_i64>(p.offset - before)))) ends("cannot be mapped", name);
-            filled = (end + page - 1) & ~(page - 1);
-            if (p.in_memory > p.in_file && (prot & prot_write) != 0) for (okl_uptr b = end; b < filled; ++b) *reinterpret_cast<volatile char*>(b) = 0;
+            const okl_long how = map_private | (!first ? map_fixed : h.type == kFixed ? 0x100000 /* MAP_FIXED_NOREPLACE */ : 0);
+            const okl_long r = mmap(first && h.type == kAnywhere ? 0 : static_cast<okl_long>(at), static_cast<okl_long>(mapped), prot, how, code ? shared().kept : f, code ? made->at : static_cast<okl_i64>(p.offset - before));
+            if (failed(r)) ends(first ? "there is no room for it" : "cannot be mapped", name);
+            if (first && h.type == kAnywhere) {
+                // As much more as its alignment may take: what is before it is given back, and the file is laid again where it begins.
+                const okl_uptr is = static_cast<okl_uptr>(r), to = (is + align - 1) & ~(align - 1);
+                if (more != 0 && to != is) {
+                    sys(nr_munmap, r, static_cast<okl_long>(to - is));
+                    if (failed(mmap(static_cast<okl_long>(to), static_cast<okl_long>(bytes), prot, map_private | map_fixed, code ? shared().kept : f, code ? made->at : static_cast<okl_i64>(p.offset - before)))) ends("cannot be mapped", name);
+                }
+                if (more != 0 && to != is + more) sys(nr_munmap, static_cast<okl_long>(to + bytes), static_cast<okl_long>(is + more - to));
+                at = to;
+                out.moved = at - low;
+            } else if (static_cast<okl_uptr>(r) != at) ends("its place is taken", name);
         }
-        const okl_uptr last = (all_end + page - 1) & ~(page - 1);
+        const okl_uptr end = out.moved + p.at + p.in_file, all_end = out.moved + p.at + p.in_memory;
+        const okl_uptr filled = p.in_file != 0 ? (end + page - 1) & ~(page - 1) : at, last = (all_end + page - 1) & ~(page - 1);
+        if (!first && covered < at) sys(nr_munmap, static_cast<okl_long>(covered), static_cast<okl_long>(at - covered));
+        if (p.in_file != 0 && p.in_memory > p.in_file && (prot & prot_write) != 0) for (okl_uptr b = end; b < filled; ++b) *reinterpret_cast<volatile char*>(b) = 0;
         if (last > filled && failed(mmap(static_cast<okl_long>(filled), static_cast<okl_long>(last - filled), prot, map_private | map_anonymous | map_fixed, -1, 0))) ends("there is no room for it", name);
-        if (h.parts >= p.offset && h.parts < p.offset + p.in_file) out.parts = at + (h.parts - p.offset);
+        if (h.parts >= p.offset && h.parts < p.offset + p.in_file) out.parts = out.moved + p.at + (h.parts - p.offset);
+        if (code && failed(mmap(static_cast<okl_long>(at + made->near), static_cast<okl_long>(made->parts), prot, map_private | map_fixed, shared().kept, made->at + static_cast<okl_long>(made->bytes)))) ends("cannot be mapped", name);
+        covered = last;
     }
     out.entry = out.moved + h.entry;
     out.count = h.part_count;
@@ -137,6 +107,7 @@ namespace {
 // A program that can be started: it, and what lays it out, opened. This is all asked for now: afterwards there is nobody left to be told.
 struct files {
     okl_long program = -1, reader = -1;
+    int      program_ready = -1, reader_ready = -1;
     ~files() { if (program >= 0) sys(nr_close, program); if (reader >= 0) sys(nr_close, reader); }
 };
 // 0; 1 where another one reads it, and its first bytes are in `b' then; or an error. `found': its name, in which nothing is a link.
@@ -163,8 +134,12 @@ okl_long looked_at(const char* name, beginning& b, files& f, char* found) {
         loader[it.in_file] = 0;
         p.found = nullptr;
         f.reader = opened(loader, p);
-        return failed(f.reader) ? f.reader : 0;
+        if (failed(f.reader)) return f.reader;
+        if (const okl_long r = fstat(f.reader, &st); failed(r)) return r;
+        f.reader_ready = ready(f.reader, st);
+        return 0;
     }
+    f.program_ready = ready(f.program, st);    // it has no other to ask for it
     return 0;
 }
 
@@ -240,7 +215,8 @@ okl_long start(const char* name, char* const* argv, char* const* envp) {
     text m(mine, sizeof mine);
     const bool whole = program[0] == '/';
     m << kRole << static_cast<okl_u64>(shared().kept) << " " << static_cast<okl_u64>(own - at) << " " << static_cast<okl_u64>(f.program) << " "
-      << static_cast<okl_u64>(f.reader >= 0 ? f.reader + 1 : 0) << " " << static_cast<okl_u64>(whole ? length(program) : 0) << " " << (whole ? program : "") << found;
+      << static_cast<okl_u64>(f.reader >= 0 ? f.reader + 1 : 0) << " "
+      << static_cast<okl_u64>((f.reader >= 0 ? f.reader_ready : f.program_ready) + 1) << " " << static_cast<okl_u64>(whole ? length(program) : 0) << " " << (whole ? program : "") << found;
     if (!m.ok) return -e_nametoolong;
     environment[0] = mine;
     sys(nr_fcntl, f.program, f_setfd, 0);
@@ -292,6 +268,7 @@ void run(long* stack, const char* told) {
     const int kept = static_cast<int>(number());
     const okl_uptr asked = number();    // what was asked for: the program, or what it reads, which is then the argument of this number
     const okl_long file = static_cast<okl_long>(number()), reader = static_cast<okl_long>(number()) - 1;
+    const int made = static_cast<int>(number()) - 1;    // of what asks for the most: what lays the program out, or itself where nothing does
     const okl_uptr n = number();
     // The program's own name lies behind the one it was asked for by; that ends where the other begins, and so goes to where it can.
     static char other[kName];
@@ -316,10 +293,10 @@ void run(long* stack, const char* told) {
     ++end;
 
     laid it, loader;
-    lay(file, program, it);
+    lay(file, reader < 0 ? made : -1, program, it);
     okl_uptr entry = it.entry, base = 0;
     if (it.interpreted) {
-        lay(reader, program, loader);
+        lay(reader, made, program, loader);
         entry = loader.entry;
         base = loader.moved;
     }
