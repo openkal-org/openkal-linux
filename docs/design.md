@@ -140,10 +140,11 @@ ports for all, so a port somebody else has is taken, and somebody else may reach
 | messages over the internet in a network of its own | the same |
 | the list of all processes | it has everybody's; the program's own and its children's records are there |
 | a part that is only read, within a directory that is written | is refused: the kernel gives a file what any directory above it was given |
+| a grant over a part of a directory that is written, where that part holds files | is refused, for the same reason; of a directory that is only read, the part is not given |
 | a boundary within a boundary | is refused; a start with names of its own is not |
 | the times and the size of a file outside, asked past the loader by a name that is guessed | are told; Landlock does not know of the question |
 
-`tests/linux/programs/held.py` tries 65 ways out, each past the loader as well, once from a start that is held to nothing, where
+`tests/linux/programs/held.py` tries 67 ways out, each past the loader as well, once from a start that is held to nothing, where
 they succeed. To be held costs a start 0.1 ms and a build nothing that is measured.
 
 What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of

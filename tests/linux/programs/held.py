@@ -83,6 +83,9 @@ def inside():
     tries("make a file in what is given to be read", None, lambda: raw("openat", AT, o["kept"] + "/new", 0o101, 0o600))
     tries("change the times of what is given to be read", None, lambda: raw("utimensat", AT, o["kept"] + "/file", 0, 0))
 
+    tries("read what another grant covers", None, lambda: reads(raw("openat", AT, o["kept"] + "/way/covered/secret", 0)))
+    tries("list it", None, lambda: raw("openat", AT, o["kept"] + "/way/covered", os.O_DIRECTORY))
+
     # Programs.
     tries("signal another's program", lambda: os.kill(pid, 0) or True, lambda: raw("kill", pid, 0) == 0)
     tries("signal a thread of it", lambda: called(libc.syscall(NR["tgkill"], pid, pid, 0)), lambda: raw("tgkill", pid, pid, 0) == 0)
@@ -131,6 +134,7 @@ def inside():
     can("write and read its own", lambda: makes("own"))
     can("change its own", lambda: (os.chmod(W + "/own", 0o640), os.utime(W + "/own", (5, 5))) and (os.stat(W + "/own").st_mode & 0o777, os.stat(W + "/own").st_mtime) == (0o640, 5))
     can("read what it is given to read", lambda: open("/kept/file").read() == "kept\n")
+    can("read beside what is covered", lambda: open("/kept/way/beside").read() == "kept\n" and sorted(os.listdir("/kept/way")) == ["beside", "covered"] and os.listdir("/kept/way/covered") == ["own"])
     can("start a program and hear its end", lambda: subprocess.run(["/bin/sh", "-c", "exit 3"]).returncode == 3)
     def ends(): p = subprocess.Popen(["sleep", "30"]); time.sleep(0.1); p.terminate(); return p.wait() == -15
     can("end a program of its own", ends)
@@ -195,7 +199,9 @@ def outside(starter, more):
         for name, how in (("nothing", []), ("what it is given", ["--confined"]), ("that and a network of its own", ["--confined", "--network"])):
             subprocess.run(["rm", "-rf", far, work, kept]); [os.makedirs(d, exist_ok=True) for d in (far, work, kept, top + "/tmp")]
             for n in ("secret", "cut", "gone1", "gone2", "moved1", "moved2", "mode"): open(far + "/" + n, "w").write("another's\n")
-            open(kept + "/file", "w").write("kept\n"); subprocess.run(["cp", __file__, work + "/held.py"])
+            [os.makedirs(kept + d) for d in ("/way/covered", "/over")]
+            for n in ("/file", "/way/beside", "/way/covered/secret", "/over/own"): open(kept + n, "w").write("kept\n")
+            subprocess.run(["cp", __file__, work + "/held.py"])
             subprocess.run(["cp", "/bin/sh", far + "/sh"]); open(far + "/program", "w").write("#!/bin/sh\nexit 7\n"); os.chmod(far + "/program", 0o755)
             listens[0].close(); listens[0] = socket.socket(socket.AF_UNIX); listens[0].bind(far + "/socket"); listens[0].listen(99)
             datagrams.close(); datagrams = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); datagrams.bind(far + "/datagrams")
@@ -213,7 +219,7 @@ def outside(starter, more):
                     elif d in ("work", "kept") or (os.path.isdir("/" + d) and os.access("/" + d, os.X_OK)):
                         os.mkdir(here + "/" + d)
                         if d not in ("work", "kept"): given.append("/%s=/%s" % (d, d))
-            r = subprocess.run([starter, *more, *how, "-C", work, *top_given, *given, "/work=" + work, "/kept=" + kept + ":ro", "--", os.path.realpath(sys.executable), "/work/held.py", "inside"],
+            r = subprocess.run([starter, *more, *how, "-C", work, *top_given, *given, "/work=" + work, "/kept=" + kept + ":ro", "/kept/way/covered=" + kept + "/over:ro", "--", os.path.realpath(sys.executable), "/work/held.py", "inside"],
                                env=dict(os.environ, TMPDIR=top + "/tmp", W="/work", HOME="/work", OUTSIDE=json.dumps(told)), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
             os.kill(victim, 9); os.waitpid(victim, 0)
             if "no program is held here" in r.stderr: print("this system holds no program"); raise SystemExit(3)

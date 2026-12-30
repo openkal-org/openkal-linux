@@ -21,7 +21,7 @@ namespace {
 
 template <class T> okl_long as(T* p) { return reinterpret_cast<okl_long>(p); }
 
-enum class what : okl_u32 { connects, listens, binds, judges, opens_proc, opens_terminal, changes, last_ };
+enum class what : okl_u32 { connects, listens, binds, judges, opens_proc, opens_terminal, lists, changes, last_ };
 
 struct question {
     what     of = what::last_;
@@ -59,11 +59,13 @@ struct state {
     char     top[256];
     okl_u32  count;
     struct { okl_u32 at, n, read_only; } all[kGrants];
+    okl_u32  all_m[kGrants];    // how long each place is, by the number the start has for it
     listener listeners[kListeners];
     int      next_listener;
     member   members[kMembers];
     int      next_member;
     nameless names[kNameless];
+    covered  parts;
     int      next_name;
     question asked;
 };
@@ -446,6 +448,27 @@ okl_long opens_proc(const question& q) {
     return kopenat(at_fdcwd, as(q.text), o_rdonly | o_cloexec | o_nofollow | (q.x[0] & o_directory));
 }
 
+// A directory of which a part is covered (held.h): on the way from its grant to that part. By its descriptor its names are listed, and
+// nothing in it is opened that the kernel does not let the program open by itself.
+okl_long lists(const question& q) {
+    const okl_long fd = kopenat(at_fdcwd, as(q.text), o_rdonly | o_directory | o_cloexec);
+    if (failed(fd)) return fd;
+    char place[kName];
+    if (lies_at(fd, place)) {
+        const okl_uptr n = length(place);
+        for (okl_u32 i = 0; i < g->parts.count; ++i) {
+            const auto& part = g->parts.all[i];
+            const char* const at = g->parts.text + part.at;
+            const okl_uptr m = g->all_m[part.of];
+            bool is = n >= m && n < part.n && at[n] == '/';
+            for (okl_uptr c = 0; is && c < n; ++c) is = at[c] == place[c];
+            if (is) return fd;
+        }
+    }
+    ask(nr_close, fd);
+    return -e_acces;
+}
+
 okl_long changes(question& q) {
     const okl_long call = q.x[0];
     const bool the_link = call == c_lsetxattr || call == c_lremovexattr || (q.x[5] & 0x100 /* AT_SYMLINK_NOFOLLOW */) != 0;
@@ -527,6 +550,7 @@ void says(okl_long to, okl_long result, okl_long fd) {
                 case what::opens_proc: made = opens_proc(q); r = failed(made) ? made : 0; break;
                 // The other end of a terminal, by the end the program has.
                 case what::opens_terminal: made = fds[1] < 0 ? -e_badf : ask(nr_ioctl, fds[1], 0x5441 /* TIOCGPTPEER */, q.x[0] | o_cloexec | 0400 /* O_NOCTTY */); r = failed(made) ? made : 0; break;
+                case what::lists:      made = lists(q); r = failed(made) ? made : 0; break;
                 case what::changes:    r = changes(q); break;
                 default: break;
             }
@@ -594,7 +618,7 @@ void take_away_top(const char* top) {
     take_away(take_away, at_fdcwd, top, 0);
 }
 
-okl_long begin_guard(const book& b, const char* top) {
+okl_long begin_guard(const book& b, const covered& parts, const char* top) {
     // Memory and stacks of its own: what this process is on is shared with whoever starts it, and with every process it makes.
     constexpr okl_uptr stack = 128 * 1024, bytes = (sizeof(state) + 2 * kGrants * kName + 65535) & ~okl_uptr{65535};
     const okl_long room = kmmap(0, bytes + 2 * stack, prot_read | prot_write, map_private | map_anonymous, -1, 0);
@@ -602,7 +626,9 @@ okl_long begin_guard(const book& b, const char* top) {
     g = reinterpret_cast<state*>(room);
     g_text = reinterpret_cast<char*>(room) + sizeof(state);
     okl_u32 n = 0;
+    g->parts = parts;
     for (okl_u32 i = 0; i < b.count; ++i) {
+        g->all_m[i] = b.all[i].m;
         if (is_the_guards(b.text(b.all[i].name))) continue;
         copy(g_text + n, b.text(b.all[i].source), b.all[i].m);
         g->all[g->count++] = { n, b.all[i].m, b.all[i].read_only };
@@ -691,6 +717,18 @@ okl_long guarded_proc(const char* name, okl_long flags) {
     q.bytes = static_cast<okl_u32>(length(name));
     if (q.bytes > kName) return -e_nametoolong;
     q.x[0] = flags;
+    copy(q.text, name, q.bytes);
+    okl_long fd = -1;
+    const okl_long r = asks(q, -1, &fd);
+    if (failed(r)) return r;
+    if (fd >= 0 && (flags & o_cloexec) == 0) ask(nr_fcntl, fd, f_setfd, 0);
+    return fd >= 0 ? fd : -e_acces;
+}
+okl_long guarded_listing(const char* name, okl_long flags) {
+    question q;
+    q.of = what::lists;
+    q.bytes = static_cast<okl_u32>(length(name));
+    if (q.bytes > kName) return -e_nametoolong;
     copy(q.text, name, q.bytes);
     okl_long fd = -1;
     const okl_long r = asks(q, -1, &fd);

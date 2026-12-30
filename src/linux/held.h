@@ -29,12 +29,23 @@ bool may_hold();
 // What a program finds and the kernel lets it have nothing of: each thing there is asked of the guard.
 inline bool is_the_guards(const char* name) { return equal(name, "/proc") || equal(name, "/dev/pts"); }
 
+// WHAT A GRANT'S NAME COVERS OF ANOTHER ONE is not to be reached by its own path either (openkal, clause 7.27, rule 1). Landlock gives all
+// beneath a directory what the directory has, so one of which a part is covered is given by what is in it, without that part. That is of a
+// directory that is only read: in a written one nothing new could be made then, and such a start is refused. A part that
+// holds no file is none.
+struct covered {
+    struct { okl_u32 of, at, n; } all[64];    // the grant that has it, and where it lies, in `text'
+    okl_u32 count, end;
+    char    text[32768];
+};
+okl_long find_covered(const book& b, covered& out);
+
 // In the first program of a start, before it is held: the guard is begun, and the descriptor it is asked by is the third that is
 // kept. `top': a directory that is taken away when the last program has ended, or nullptr.
-okl_long begin_guard(const book& b, const char* top);
+okl_long begin_guard(const book& b, const covered& parts, const char* top);
 void take_away_top(const char* top);
 // From here on the kernel holds this program and all it starts.
-okl_long hold_to_grants(const book& b);
+okl_long hold_to_grants(const book& b, const covered& parts);
 // The guard is given what the kernel asks somebody about (guard.cpp).
 okl_long begin_judging(okl_long listener);
 
@@ -44,6 +55,7 @@ okl_long guarded_connect(okl_long socket, const void* address, okl_long size, bo
 okl_long guarded_listen(okl_long socket, okl_long backlog);
 okl_long guarded_bind(okl_long socket, const void* address, okl_long size);
 okl_long guarded_proc(const char* name, okl_long flags);          // a file of `/proc', as it is outside
+okl_long guarded_listing(const char* name, okl_long flags);       // a directory of which a part is covered, to be listed
 okl_long guarded_change(okl_long call, const char* name, const okl_long* x);    // the attributes of a file, by its name outside
 okl_long own_terminal(const char* name, okl_long flags);          // `/dev/pts/<n>' that this program has, or whose other end
 

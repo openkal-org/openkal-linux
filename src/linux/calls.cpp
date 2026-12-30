@@ -160,6 +160,8 @@ bool starts_with(const char* s, const char* with) {
         }
         if (r == -e_acces && shared().guarded == 2 && starts_with(p.at, "/proc/"))
             if (const okl_long given = guarded_proc(p.at, flags); given != -e_acces) return given;
+        if (r == -e_acces && shared().guarded == 2 && (flags & writes) == 0 && kind_of(p.at, 0) == kFolder)
+            if (const okl_long given = guarded_listing(p.at, flags); given != -e_acces) { is_of(given, p.by, p.at); return given; }
         if (r == -e_acces && (flags & writes) == 0) return untold_file(p.at, flags);
         is_of(r, p.by, p.at);
         return r;

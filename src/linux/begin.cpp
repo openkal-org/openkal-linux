@@ -283,9 +283,11 @@ void begin(const view::order& o, char** argv, char** envp) {
     must(view::settle(o.flags, o.report, 0, o.mask & ~(okl_u64{1} << 30)));    // SIGSYS is held by no program of the start
     view::stamp(envp);
     if (confined || network) {
-        must(begin_guard(b, made_top[0] != 0 ? made_top : nullptr));
+        static constinit covered parts{};
+        if (confined) must(find_covered(b, parts));
+        must(begin_guard(b, parts, made_top[0] != 0 ? made_top : nullptr));
         made_top[0] = 0;
-        must(hold_to_grants(b));
+        must(hold_to_grants(b, parts));
     }
     stop(start(program, argv, envp));
     for (;;) { }

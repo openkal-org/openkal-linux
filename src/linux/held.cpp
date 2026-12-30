@@ -170,7 +170,54 @@ void compose(filter& f, bool network, bool all, bool judged) {
 bool can_hold() { return landlock() >= kLeast; }
 bool may_hold() { return can_hold() && !(g_image && shared().guarded != 0); }
 
-okl_long hold_to_grants(const book& b) {
+namespace {
+bool lies_in(const char* what, okl_uptr n, const char* in, okl_uptr m) {
+    if (n <= m || what[m] != '/') return false;
+    for (okl_uptr i = 0; i < m; ++i) if (what[i] != in[i]) return false;
+    return true;
+}
+bool each_in(okl_long directory, auto&& does) {
+    alignas(8) char b[2048];
+    for (okl_long n; (n = ask(nr_getdents64, directory, as(b), sizeof b)) > 0;)
+        for (okl_long at = 0; at < n; at += *reinterpret_cast<const unsigned short*>(b + at + 16)) {
+            const char* const name = b + at + 19;
+            if (!equal(name, ".") && !equal(name, "..") && !does(name)) return false;
+        }
+    return true;
+}
+// Whether a file is in a directory, or beneath it. One that cannot be read is taken to have one.
+bool has_a_file(okl_long in, const char* name, int depth) {
+    const okl_long d = kopenat(in, as(name), o_rdonly | o_directory | o_nofollow | o_cloexec);
+    if (failed(d)) return d != -e_noent;
+    const bool none = each_in(d, [&](const char* each) { return depth < 8 && !has_a_file(d, each, depth + 1); });
+    ask(nr_close, d);
+    return !none;
+}
+}  // namespace
+
+okl_long find_covered(const book& b, covered& out) {
+    out.count = out.end = 0;
+    for (okl_u32 i = 0; i < b.count; ++i)
+        for (okl_u32 k = 0; k < b.count; ++k) {
+            const grant &part = b.all[i], &whole = b.all[k];
+            if (is_the_guards(b.text(whole.name)) || !lies_in(b.text(part.name), part.n, b.text(whole.name), whole.n)) continue;
+            const okl_uptr n = whole.m + part.n - whole.n;
+            if (out.count == sizeof out.all / sizeof out.all[0] || out.end + n + 1 > sizeof out.text) return -e_opnotsupp;
+            char* const at = out.text + out.end;
+            copy(at, b.text(whole.source), whole.m);
+            copy(at + whole.m, b.text(part.name) + whole.n, part.n - whole.n + 1);
+            kstat there{}, is{};
+            if (failed(kfstatat(at_fdcwd, at, &there, 0)) || (there.mode & 0170000) != 0040000) continue;
+            if (failed(kfstatat(at_fdcwd, part.m == 0 ? "/" : b.text(part.source), &is, 0)) || (there.dev == is.dev && there.ino == is.ino)) continue;
+            if (!has_a_file(at_fdcwd, at, 0)) continue;
+            if (whole.read_only == 0) return -e_opnotsupp;
+            out.all[out.count++] = { k, out.end, static_cast<okl_u32>(n) };
+            out.end += static_cast<okl_u32>(n + 1);
+        }
+    return 0;
+}
+
+okl_long hold_to_grants(const book& b, const covered& parts) {
     const int abi = landlock();
     if (abi < kLeast) return -e_nosys;
     // Everything its version knows of files; to listen, where the network is the start's own; signals and nameless sockets, to its own.
@@ -196,7 +243,43 @@ okl_long hold_to_grants(const book& b) {
         if (is_the_guards(b.text(g.name))) continue;
         const okl_long fd = kopenat(at_fdcwd, as(source), o_path | o_cloexec);
         if (failed(fd)) { why = fd; break; }
-        why = allow(fd, g.read_only != 0 ? starts | reads | lists : ~okl_u64{0});
+        const auto in_part = [&](const char* at, okl_uptr n) {    // whether `at' is covered, 2, or something beneath it, 1
+            int r = 0;
+            for (okl_u32 p = 0; p < parts.count; ++p) {
+                if (parts.all[p].of != i) continue;
+                const char* const one = parts.text + parts.all[p].at;
+                if (parts.all[p].n == n && equal(one, at)) return 2;
+                if (lies_in(one, parts.all[p].n, at, n)) r = 1;
+            }
+            return r;
+        };
+        static char at[kName];
+        const auto give = [&](auto&& self, okl_long directory, okl_uptr n) -> okl_long {
+            const int has = in_part(at, n);
+            if (has == 0) return allow(directory, g.read_only != 0 ? starts | reads | lists : ~okl_u64{0});
+            if (has == 2) return 0;
+            const okl_long listed = kopenat(directory, as("."), o_rdonly | o_directory | o_cloexec);
+            if (failed(listed)) return listed;
+            okl_long done = 0;
+            each_in(listed, [&](const char* name) {
+                const okl_uptr m = length(name);
+                if (n + m + 2 > sizeof at) { done = -e_nametoolong; return false; }
+                at[n] = '/';
+                copy(at + n + 1, name, m + 1);
+                // A link has nothing of its own to be let, and what is gone meanwhile neither.
+                if (const okl_long each = kopenat(listed, as(name), o_path | o_nofollow | o_cloexec); !failed(each)) {
+                    kstat st{};
+                    if (!failed(kfstat(each, &st)) && (st.mode & 0170000) != 0120000) done = self(self, each, n + 1 + m);
+                    ask(nr_close, each);
+                }
+                at[n] = 0;
+                return !failed(done);
+            });
+            ask(nr_close, listed);
+            return done;
+        };
+        copy(at, b.text(g.source), g.m + 1);
+        why = give(give, fd, g.m);
         ask(nr_close, fd);
     }
     // This image, by which every program of the start is begun, and what they share.
