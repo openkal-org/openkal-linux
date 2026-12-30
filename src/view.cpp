@@ -574,7 +574,9 @@ static int refused_to_start(void* file) {
 static bool held_by_names() {
     char label[256];
     const okl_long n = okl::read_text(okl::at_fdcwd, "/proc/self/attr/apparmor/current", label, sizeof label);
-    return n > 0 && !okl::equal(label, "unconfined\n");
+    // `unconfined', or a profile's name and how it holds: `busybox (unconfined)' holds nothing.
+    static constexpr okl_long whole = sizeof "unconfined\n" - 1, within = sizeof "unconfined)\n" - 1;
+    return n > 0 && !(n >= whole && okl::equal(label + n - whole, "unconfined\n")) && !(n >= within && okl::equal(label + n - within, "unconfined)\n"));
 }
 bool starts_what_the_system_refuses() {
     static int known = 0;    // 1 yes, 2 no
