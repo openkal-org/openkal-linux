@@ -828,8 +828,7 @@ okl_long settle(okl_u32 flags, int report, okl_long caller, okl_u64 mask) {
     // is: a filter that could not be installed is a start that failed.
     if (flags & offline) if (const okl_long why = ::hold_off_the_network()) return why;
 
-    // The caller's mask, which the program is started with, once nothing of
-    // the caller's can be entered here any more (start_image).
+    // What the program begins with held (view.h), once nothing of the caller's can be entered here any more (start_image).
     const ksigset held = mask;
     sys(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&held), 0, sizeof held);
     return 0;
@@ -853,7 +852,6 @@ struct start_plan {
     const char*            resolved;
     bool                   named, use_name;
     okl_long               join, mine;
-    const okl::ksigset*    mask;
     const conveyance*      carry;      // 0.23: the records placed after the grants
     bool                   confine;    // 0.23: held to the grants by Landlock
     const okl_u32*         grant_rights;
@@ -1010,7 +1008,7 @@ int start_image(void* arg) {
         o.work = static_cast<int>(work);
         o.report = report.fd[1];
         o.flags |= last;
-        o.mask = *plan.mask;
+        o.mask = 0;
         for (kal_uintptr i = 0; i < how->grant_count; ++i) o.grants[i].directory = static_cast<int>(3 + i);
         if (okl::view::by_helper()) okl::view::enter_by_helper(o, args.slots, envs.slots);
         okl::view::enter(o, args.slots, envs.slots, plan.stack);
@@ -1037,7 +1035,7 @@ int start_image(void* arg) {
     // program without it.
     if (plan.confine) must(confine_to(plan.grant_rights, how->grant_count, static_cast<int>(base), program));
 
-    must(okl::view::settle(last, report.fd[1], plan.mine, *plan.mask));
+    must(okl::view::settle(last, report.fd[1], plan.mine, 0));
 
     // WHAT THE STARTED PROGRAM KEEPS IS A DESCRIPTOR FOR THE PROGRAM, NOT
     // FOR THE DIRECTORY IT WAS FOUND IN, AND WITHOUT A DESCRIPTOR AT ALL A
@@ -1257,12 +1255,12 @@ struct composed {
 
 }  // namespace
 
-int kal_process_spawn(const kal_spawn* how,
-                      const char* path, kal_uintptr path_len,
-                      const char** argv, const kal_uintptr* argv_lens, kal_uintptr argc,
-                      const char** envp, const kal_uintptr* envp_lens, kal_uintptr envc,
-                      const kal_spawn_streams* streams,
-                      kal_process* out) {
+static int start_program(const kal_spawn* how,
+                         const char* path, kal_uintptr path_len,
+                         const char** argv, const kal_uintptr* argv_lens, kal_uintptr argc,
+                         const char** envp, const kal_uintptr* envp_lens, kal_uintptr envc,
+                         const kal_spawn_streams* streams,
+                         kal_process* out) {
     if (how == nullptr || out == nullptr) return kal_err_invalid;
 
     const okl::directory b(how->base.h);
@@ -1424,9 +1422,6 @@ int kal_process_spawn(const kal_spawn* how,
         if (okl::unit::paused(how->job->h)) return kal_err_again;
         join = okl::unit::leader(how->job->h);
     }
-    okl::unit::forming forming;
-    if (keep) okl::unit::prepare(forming);
-
     const okl_long mine = bind ? okl::sys(okl::nr_getpid) : 0;
 
     // The bound is 3 + grant_count, because the placements below reach that far.
@@ -1453,31 +1448,38 @@ int kal_process_spawn(const kal_spawn* how,
     //
     // Every request is held until the image is replaced. A handler of this
     // program run in the image would run in this program's memory; so the image
-    // sets every handler to the default first, and only then takes the mask the
-    // caller had (start_image).
+    // sets every handler to the default first, and only then holds nothing any
+    // more (start_image).
     okl::ksigset every = okl::refused::every_other, caller_mask = 0;
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&every),
              reinterpret_cast<okl_long>(&caller_mask), sizeof every);
     const okl_u32 last = (no_terminal ? okl::view::session : 0u) | (unit && join == 0 && into < 0 ? okl::view::group : 0u)
                        | (bind ? okl::view::bound : 0u) | (no_network ? okl::view::offline : 0u)
                        | (okl::g_pipe_started_ignored || okl::lent() ? 0u : okl::view::pipes);
+    // An image that lays the program out itself works out where its names lead on the way, in memory of its own: with this program's, a start
+    // left it the names of the program it had started, and two at once wrote over one another's. The stack is of both all the same, for what
+    // the image says to this program: where the unit is that it forms, in the highest part.
+    const bool apart = view.order != nullptr && okl::view::by_this_image();
+    const int until_replaced = (apart ? 0 : 0x100 /* CLONE_VM */) | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */;
+    const okl_long stack = okl::mmap(0, static_cast<okl_long>(kStartStack), okl::prot_read | okl::prot_write,
+                                     (apart ? okl::map_shared : okl::map_private) | okl::map_anonymous, -1, 0);
+    char* const top = reinterpret_cast<char*>(stack) + kStartStack - ((sizeof(okl::unit::forming) + 63) & ~okl_uptr{63});
+    auto* const forms = reinterpret_cast<okl::unit::forming*>(top);
+    if (keep && !okl::failed(stack)) okl::unit::prepare(*forms);
     const start_plan plan{ how, found.name, unled, granted, static_cast<int>(found.dir), w, in, ou, er, &args, &envs, &report, resolved,
-                           named, use_name, join, mine, &caller_mask,
+                           named, use_name, join, mine,
                            &carry, confine, grant_rights, foreground,
-                           okl::sys(okl::nr_getpgid, 0), last, keep ? &forming : nullptr, into,
+                           okl::sys(okl::nr_getpgid, 0), last, keep ? forms : nullptr, into,
                            view.order, view.stack };
-    const okl_long stack = okl::mmap( 0, static_cast<okl_long>(kStartStack),
-                                    okl::prot_read | okl::prot_write,
-                                    okl::map_private | okl::map_anonymous, -1, 0);
-    constexpr int shared_until_replaced = 0x100 /* CLONE_VM */ | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */;
-    char* const top = reinterpret_cast<char*>(stack) + kStartStack;
     okl::keeper keeper;   // of a program bound to this one's life (bound.h)
     const okl_long child = okl::failed(stack) ? stack
         : bind && !okl::in_the_first_context()
-            ? keeper.start(&start_image, top, shared_until_replaced, const_cast<start_plan*>(&plan))
-            : okl::clone_on_stack(&start_image, top, shared_until_replaced, const_cast<start_plan*>(&plan));
+            ? keeper.start(&start_image, top, until_replaced, const_cast<start_plan*>(&plan))
+            : okl::clone_on_stack(&start_image, top, until_replaced, const_cast<start_plan*>(&plan));
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&caller_mask), 0,
              sizeof caller_mask);
+    okl::unit::forming formed;
+    if (keep && !okl::failed(stack)) formed = *forms;
     if (!okl::failed(stack)) okl::sys(okl::nr_munmap, stack, static_cast<okl_long>(kStartStack));
     if (okl::failed(child)) { keeper.keep(0); report.close_both(); return okl::translate(child); }
 
@@ -1497,7 +1499,7 @@ int kal_process_spawn(const kal_spawn* how,
     // caller learns it; a later member joins one the caller already holds and
     // there is nothing to report.
     if (keep) {
-        const kal_uintptr word = okl::unit::keep(forming, program);
+        const kal_uintptr word = okl::unit::keep(formed, program);
         // No room to hold it: a unit that nobody can end is not left running.
         if (word == 0) {
             okl::sys(okl::nr_kill, program, 9 /* SIGKILL */);
@@ -1511,6 +1513,36 @@ int kal_process_spawn(const kal_spawn* how,
 
     *out = kal_process{ static_cast<kal_uintptr>(program) };
     return kal_ok;
+}
+
+int kal_process_spawn(const kal_spawn* how,
+                      const char* path, kal_uintptr path_len,
+                      const char** argv, const kal_uintptr* argv_lens, kal_uintptr argc,
+                      const char** envp, const kal_uintptr* envp_lens, kal_uintptr envc,
+                      const kal_spawn_streams* streams,
+                      kal_process* out) {
+#if defined(OKL_LINUX_PROGRAMS)
+    // A SYSTEM THAT STARTS NONE OF AN APPLICATION'S OWN FILES (0.28.14), as Android: this image lays a program out itself (linux/program.h),
+    // with names, and all of them the caller's. A program of the system's is started so as well: what it starts is refused otherwise.
+    const auto by_this_image = [&] {
+        kal_spawn named = *how;
+        named.flags |= KAL_SPAWN_GRANT_NAMES;
+        return start_program(&named, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
+    };
+    const bool as_the_caller = how != nullptr && how->grant_count == 0 && (how->flags & (KAL_SPAWN_GRANT_NAMES | KAL_SPAWN_CONFINE)) == 0;
+    if (as_the_caller && okl::view::starts_what_the_system_refuses()) return by_this_image();
+#endif
+    const int r = start_program(how, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
+#if defined(OKL_LINUX_PROGRAMS)
+    // And where it is this one file that may be started and is refused.
+    if (r == kal_err_permission && as_the_caller && !okl::view::held_by_names()) {
+        const okl::directory b(how->base.h);
+        const okl::terminated name(path, path_len);
+        if (b >= 0 && name.ok && !okl::failed(okl::sys(okl::nr_faccessat, b, reinterpret_cast<okl_long>(name.buf), 1 /* X_OK */)))
+            if (const int again = by_this_image(); again != kal_err_not_supported) return again;
+    }
+#endif
+    return r;
 }
 
 // A channel: a pair of streams of which one end is meant to cross a spawn.
@@ -2141,7 +2173,7 @@ int kal_process_end_as_requested(void) {
 
 static kal_uintptr shown_props() {
     const okl_u32 v = okl::view::available();
-    return ((v & okl::view::names) ? KAL_PROCESS_PROP_GRANT_NAMES : 0u)
+    return ((v & okl::view::names) ? KAL_PROCESS_PROP_GRANT_NAMES | KAL_PROCESS_PROP_GRANT_ROOT : 0u)
          | ((v & okl::view::confine) ? KAL_PROCESS_PROP_CONFINE_PROGRAMS : 0u)
          | ((v & okl::view::network) ? KAL_PROCESS_PROP_OWN_NETWORK : 0u)
          | ((v & okl::view::images) && runs_images() ? KAL_PROCESS_PROP_STARTS_IMAGES : 0u);
@@ -2849,6 +2881,11 @@ bool unit_birth(okl_long pid, kal_u64& value) { okl_u64 ticks = 0; if (!started_
 // The boot, the space and the start of the space's first program, or nothing
 // where one of them cannot be read: a reference is then not made, and the
 // property is not claimed (kal_props(KAL_IFACE_PROCESS)).
+//
+// THE FIRST SPACE OF A BOOT NEEDS NO START TO TELL IT FROM ANOTHER (0.28.14): its
+// number is the kernel's own (PROC_PID_INIT_INO), which no later one is given, and a
+// kernel without such spaces has that one alone. Android shows an application no
+// other user's program, the first of all neither.
 bool unit_origin(char* boot, char* space, kal_u64& space_birth) {
     if (self_number() != okl::sys(okl::nr_getpid)) return false;
     const auto fd = okl::openat( okl::at_fdcwd,
@@ -2859,11 +2896,15 @@ bool unit_origin(char* boot, char* space, kal_u64& space_birth) {
     if (n <= 0 || n >= 63) return false;
     while (n > 0 && (boot[n - 1] == '\n' || boot[n - 1] == '\r')) --n;
     boot[n] = 0;
+    static constexpr char first[] = "pid:[4026531836]";
     n = okl::sys(okl::nr_readlinkat, okl::at_fdcwd,
         reinterpret_cast<okl_long>("/proc/self/ns/pid"), reinterpret_cast<okl_long>(space), 63);
+    if (n == -okl::e_noent) okl::copy(space, first, static_cast<okl_uptr>(n = sizeof first - 1));
     if (n <= 0 || n >= 63) return false;
     space[n] = 0;
-    return unit_birth(1, space_birth) && space_birth != 0;
+    if (unit_birth(1, space_birth) && space_birth != 0) return true;
+    space_birth = 1;
+    return okl::equal(space, first);
 }
 bool unit_parse(const char* p, kal_uintptr n, unit_identity& u) {
     if (!p || n == 0 || n > 256) return false;

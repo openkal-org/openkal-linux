@@ -1,0 +1,28 @@
+/work
+away
+/far/away/names.sh
+a
+names.sh: line 2: /kept/b: Read-only file system
+mkdir: cannot create directory ‘/kept/c’: Read-only file system
+rm: cannot remove '/kept/a': Read-only file system
+touch: cannot touch '/kept/a': Read-only file system
+mv: cannot move '/kept/a' to '/work/b': Read-only file system
+ln: failed to create symbolic link '/kept/x': Read-only file system
+chmod: changing permissions of '/kept/a': Read-only file system
+cat: /kept/none: No such file or directory
+a
+/far/away
+/far/away
+/
+one
+a
+a
+a
+a
+a
+of a pipe
+0
+/work/rl
+/far/away/rl
+/work/rl
+ended 0

@@ -295,6 +295,7 @@ jobs:
           a directory is made whose changes are kept apart
           each grant is found at its name, with its rights, and the rest as before
           a confined program finds its grants at their names, with their rights, and nothing else
+          under a top of its own a program finds its grants and nothing else, though nothing holds it to them
           a confined program does not reach a program outside its start
           a program with a network of its own reaches itself by the loopback, and not a listener outside
           OBSERVATIONS
@@ -679,6 +680,89 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # LINUX PROGRAMS WHERE THE KERNEL GIVES NO NAMESPACE (src/linux/program.h): the programs of the runner, unmodified, with names of
+  # their own, by themselves and beneath the list of calls of each release of Android; and what that costs them.
+  linux-programs:
+    name: Linux programs with names of their own (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04, bun: x64 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm, bun: aarch64 }
+    env:
+      BUN_VERSION: 1.3.5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.25', cache: false }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: The compiler, bun and the specification
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq > /dev/null; sudo apt-get install -y -qq clang-18 lld-18 musl-tools > /dev/null
+          curl -fsSL -o "$RUNNER_TEMP/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$BUN_VERSION/bun-linux-${{ matrix.bun }}.zip"
+          mkdir "$RUNNER_TEMP/bun"; unzip -q -j "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun"; echo "$RUNNER_TEMP/bun" >> "$GITHUB_PATH"
+          git clone --quiet https://github.com/openkal-org/openkal.git .spec
+      - name: The loader
+        run: OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/linux-programs.sh "$RUNNER_TEMP/starter" /usr/lib/llvm-18/bin
+      - name: Each program does what it does by itself
+        run: |
+          # The user's service manager hands out the control groups that keep a unit's programs.
+          sudo loginctl enable-linger "$(id -un)"; export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in $(seq 100); do [ ! -S "$XDG_RUNTIME_DIR/systemd/private" ] || break; sleep 0.1; done
+          NEED="bash python3 git node bun java go cc /usr/bin/gcc musl-gcc unit" bash tests/linux/programs.sh "$RUNNER_TEMP/starter" none 10 12 14 15 16 17
+      - name: What it costs
+        if: always()
+        run: STRICT=1 bash tests/linux/cost.sh "$RUNNER_TEMP/starter"
+
+  # ---------------------------------------------------------------------------
+  # THE SAME ON ANDROID ITSELF, in the place of an application: its domain, its list of calls, the one directory it may execute files of
+  # (tests/android/). The programs are this runner's, unmodified; what they say of a day of work is what they say here.
+  android:
+    name: a day of work in an application (Android, API ${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 31, 34, 35, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - name: The emulator has the processors
+        run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: The compiler and the specification
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq > /dev/null; sudo apt-get install -y -qq clang-18 lld-18 > /dev/null
+          git clone --quiet https://github.com/openkal-org/openkal.git .spec
+      - name: The loader, the application, and what is done in it
+        run: |
+          set -euo pipefail
+          OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/linux-programs.sh "$RUNNER_TEMP/starter" /usr/lib/llvm-18/bin
+          bash tests/android/apk.sh "$RUNNER_TEMP/probe.apk" "starter=$RUNNER_TEMP/starter"
+          bash tests/android/day.steps.sh "$RUNNER_TEMP/starter" "$RUNNER_TEMP/day"
+          cat "$RUNNER_TEMP/day.expected"
+      - name: The day
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: DENIED="$RUNNER_TEMP/denied" bash tests/android/run.sh "$RUNNER_TEMP/probe.apk" "$RUNNER_TEMP/day" | tee "$RUNNER_TEMP/said"; adb exec-out run-as org.openkal.probe cat files/work/differs; cat "$RUNNER_TEMP/denied"
+      - name: It says there what it says here
+        run: diff "$RUNNER_TEMP/day.expected" "$RUNNER_TEMP/said"
 
   # ---------------------------------------------------------------------------
   # EVERY JOB'S RUNS AS ONE REPORT (`mtest ci report`, the workflow run's group).

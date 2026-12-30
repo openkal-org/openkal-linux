@@ -45,7 +45,7 @@ struct order {
     okl_u32 work_name, program_name;   // what the caller finds them as
     okl_u32 loader;        // the program that runs images: its name
     okl_u32 count;
-    okl_u64 mask;          // the signals held in the caller
+    okl_u64 mask;          // the signals the program begins with held: none (0.28.14; what the caller held, before)
     shown   grants[kMaxGrants];
 
     const char* text(okl_u32 at) const { return reinterpret_cast<const char*>(this) + at; }
@@ -56,10 +56,18 @@ inline constexpr okl_uptr kOrderBytes = okl_uptr{1} << 20;   // reserved; what i
 
 // Which of names, confine, network and images a start may ask for where this program runs.
 okl_u32 available();
+#if defined(OKL_LINUX_PROGRAMS)
+// Whether this image has to start what the system lets nobody here start: a file that did not come with the system or the application.
+bool starts_what_the_system_refuses();
+// Whether this program is held by who judges programs by the names of their files: what it is refused then is refused on purpose.
+bool held_by_names();
+#endif
 // Whether this kernel has the union of two directories a directory kept apart is (apart.cpp).
 bool overlays();
 // Whether a program the administrator allowed makes the namespaces.
 bool by_helper();
+// Whether this image lays the started program out itself (linux/program.h).
+bool by_this_image();
 // Whether the kernel is of a version or later.
 bool kernel_from(int major, int minor);
 
@@ -81,6 +89,8 @@ inline constexpr char kHelper[] = "/usr/local/libexec/openkal-start";
 // THE LAST STEPS OF A START, WHICH EVERY START TAKES (process.cpp): the unit's process group, the terminal,
 // the caller's end, the signals. `caller' is the caller's number where this image can see it, or 0.
 okl_long settle(okl_u32 flags, int report, okl_long caller, okl_u64 mask);
+// The digits of the number an environment's values were written for (process.cpp, `vector::stamp').
+void stamp(char** envp);
 
 // A directory whose changes are kept apart (apart.cpp): made in this image, which ends; the answer goes to
 // `report', a socket. And a detached copy of one, made where it is mounted: its descriptor.

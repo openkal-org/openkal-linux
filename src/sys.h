@@ -40,10 +40,19 @@ using okl_u16   = unsigned short;
 using okl_u8    = unsigned char;
 using okl_uptr  = __UINTPTR_TYPE__;
 
+// The feature `linux-programs' is of a program that this implementation is the whole environment of --- another runtime would have it first,
+// and what one image hands to the next --- on the two architectures it is written for. A package may ask for it wherever it is built.
+#if defined(OKL_LINUX_PROGRAMS) && !(defined(OKL_STANDALONE) && (defined(__x86_64__) || defined(__aarch64__)))
+#undef OKL_LINUX_PROGRAMS
+#endif
+
 namespace okl {
 
 // --- the calling convention ------------------------------------------------
-
+//
+// `ask' asks the kernel. `sys' is the same everywhere but in a loader of Linux programs that runs an image where the kernel gives no
+// namespace (linux/program.h): there a call with a name is answered by the names of the image's start.
+#define sys ask
 #if defined(__x86_64__)
 
 // EVERY ARGUMENT REGISTER IS AN IN/OUT OPERAND (0.18). The kernel preserves
@@ -480,6 +489,20 @@ enum : okl_long {
 #else
 #error "openkal-linux supports x86_64, aarch64, riscv64 and i386"
 #endif
+#undef sys
+
+#if defined(OKL_LINUX_PROGRAMS)
+}  // namespace okl
+#include "linux/asked.h"
+namespace okl {
+#endif
+template <class... A>
+[[gnu::always_inline]] inline okl_long sys(okl_long n, const A&... a) {
+#if defined(OKL_LINUX_PROGRAMS)
+    if (lnx::carries_a_name(n) && __builtin_expect(lnx::g_image, 0)) return lnx::asked_by_the_image(n, { static_cast<okl_long>(a)... });
+#endif
+    return ask(n, static_cast<okl_long>(a)...);
+}
 
 // Calls added since every architecture takes one number (kernel 5.1 and later).
 enum : okl_long {

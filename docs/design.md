@@ -59,6 +59,75 @@ again. Any program for which this implementation is the whole environment is the
 started under that name (`src/prepare.cpp`), so what is installed is the loader the user already has.
 Its order is data in a file held by a descriptor; it is checked before it is used.
 
+### Where the kernel gives no namespace
+
+Android lets no application make a namespace, and lets it start no file of its own. The feature `linux-programs`
+(`src/linux/`) is for a loader there, on x86_64 and aarch64. Such a loader maps a program itself, as the kernel would
+have, and answers those of the program's calls that carry a name.
+
+| Step | How |
+|---|---|
+| a call comes to the loader | a filter (`seccomp`) turns it into `SIGSYS`; it holds for all the program starts |
+| the loader's own calls pass | the filter reads the place of the instruction, and the loader lies at one no program has: `0x550000000000`, on aarch64 `0x400000000` |
+| the name becomes one outside | from a list that all programs of the start share, in a file of no name |
+| a place that asks again | is replaced by a jump: a copy of its page is changed, made executable and moved over the original |
+| a start | is this loader once more, by the descriptor of its own file |
+
+A place costs a program three signals at most. Two kinds of files are replaced once for all the programs of a start, when they
+were met three times: what lays programs out, and a library that has room for the jumps behind its instructions, as files for
+aarch64 have. The others' places cost each program its three.
+
+**A grant has its rights by every name.** One directory may be given twice, the second time to be read alone, and the kernel tells
+where a program is and what a descriptor is of by the name outside. The loader keeps by which grant each was found, across a
+copy of a descriptor, a `fork` and the start of another program in the place of this one. As with mounts, a grant that is
+given later lies over an earlier one, a start within a start passes on no right its caller has not, the place of a grant is
+neither removed nor moved (`EBUSY`), and what may only be read has no second name elsewhere (`EXDEV`).
+`tests/linux/programs/rights.expected` is what real mounts answer.
+
+**What may wait is asked on the program's own stack**, after the loader has left its own: a signal's handler runs where the program
+expects it, as a collector of memory does that looks through the stacks of threads. Where the program handles a signal
+that may come at any time, all are held while the loader answers.
+
+| What is otherwise than on a kernel that gives namespaces | |
+|---|---|
+| a thread that is ended (`pthread_cancel`) while it opens a pipe, connects or sends to a name | ends, and its clean-ups are not run; at `read`, `accept` and the other waits they are |
+| `recvmsg` | says who sent a message by the socket's name outside; `recvfrom`, `accept`, `getsockname` and `getpeername` say it by the program's |
+| calls that came later: `openat2`, `open_tree`, `getxattrat`, `io_uring` | are answered as on a kernel without them |
+| `/proc/<process>/exe` of a program in another such start | leads nowhere |
+
+**No boundary is claimed.** A program shares its memory with what answers it. `KAL_PROCESS_PROP_GRANT_NAMES`,
+`KAL_PROCESS_PROP_GRANT_ROOT` and `KAL_PROCESS_PROP_STARTS_IMAGES` are stated, and `KAL_PROCESS_PROP_CONFINE_PROGRAMS` is
+not. The way is taken where a namespace and the helper are both refused; the caller asks and is answered as before.
+
+**Memory shared by a name** is a file in `/dev/shm`. Where the system has no such directory, as Android, it is `dev/shm` of the
+top that is given, if there is one.
+
+**What the system does not tell** (`src/linux/untold.h`). Android refuses an application the list of the network's links, and the
+files of `/proc` that say since when the system runs and how busy it is. A server that prints its addresses, `ps` and a runtime
+that counts processors ask for them. Where the system refuses, and only there, the loader answers with what it is told in other
+ways: the links that have an address, without that of the hardware, and `stat`, `uptime`, `loadavg` and `version`. How a
+terminal is set it lets an application ask in the first way alone (`TCGETS`), and a C library asks in the later one since glibc 2.42
+(`TCGETS2`): without an answer `tty` says there is none. What the
+processors did is not known, and said to be nothing.
+
+**An image in such a start** is run by its loader, which is this program: nothing is mapped, and what the loader asks by a name
+is answered in place (`src/sys.h`, `sys`). Another copy of a loader, as one that was installed, lies at the place this one has. It is
+known by its note (openkal, clause 12.4, type 7), and this one does what it was asked to.
+
+What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of
+`tools/linux-programs.sh`; `--no-relax` is among them because lld before 19 shortens an address above 4 GiB to its lower half.
+
+The cost, in GitHub's machines (`tests/linux/cost.sh`): a build of some hundred small programs takes 10 % longer on both
+architectures, and a program's start 0.13 ms on x86_64 and 0.18 ms on aarch64.
+
+## What a program reads of the network
+
+A C library above openkal reads the name servers, the hosts and the roots it trusts from files under `/etc`. A system may keep none
+there: Android answers names by a service, and tells an application alone which servers the network gave. Whoever starts a program
+there writes `resolv.conf`, `hosts` and `ssl/cert.pem` into a directory, as openkal-windows does by itself, and names it in
+`KAL_ETC`. It is found as `/etc` by the program and by those it starts, Linux programs too; a start with grants says itself what
+`/etc` is.
+
 ## A directory whose changes are kept apart
 
 An overlay is mounted in a user namespace of its own (`src/apart.cpp`). The handle is a detached copy of
@@ -308,5 +377,7 @@ the thread-pointer convention in `src/tls.h`.
   CI provides each of them and counts a skip as a failure.
 - The conformance suite runs three times in CI: with the system as Ubuntu ships it, where every view is
   refused; through the helper; and in a second compiler's build.
+- `tests/linux/programs.sh` runs Linux programs in a system of files of their own beneath the lists of calls that Android 10
+  to 17 allow: a shell and its tools, Python, git, a compiler with its sanitizers, Node, Bun, Go and Java, on both architectures.
 - `tools/arch-check.sh` builds the standalone form for one architecture and runs it, under qemu where the
   machine is another.

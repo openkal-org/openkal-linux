@@ -2,7 +2,7 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
-## What 0.28.14 mends
+## What 0.28.14 adds and mends
 
 **A call the system refuses by ending the program is answered as one it does not have** (`src/refused.cpp`). Android ends
 an application at a call beside its release's list, and a program of this implementation ended at its first: `mseal` or
@@ -14,6 +14,46 @@ process nothing is installed (clause 10.2).
 
 The lists of Android 10, 12, 14, 15, 16 and 17 are put on a process in this repository's tests (`tests/android_calls.h`), which
 finds files and starts programs beneath each.
+
+**Linux programs find names of their own where there is no namespace** (feature `linux-programs`, x86_64 and aarch64). A
+loader with this feature maps a program itself and answers its calls that carry a name, so a start may grant names on Android.
+Nothing is held to them, and confinement is not claimed there. The [design notes](design.md#where-the-kernel-gives-no-namespace)
+say how it is done and what it costs. A program without the feature is as before. Where a program starts another copy of a loader,
+the loader that is there does what it was asked to, for both lie at one place.
+
+Where the system lets an application start none of its own files, as Android, the loader starts them, and the system's programs
+too: a shell of the system's starts the files of a project then. A program held by the names of files (AppArmor) is not on such a
+system: only what has no name is refused there.
+
+Android refuses an application of x86_64 the calls a later one took the place of, `poll`, `fork`, `pipe` and `select` among them; an older
+C library asks them, and the loader answers each by the later one. arm64 never had them.
+
+What Android refuses to tell an application is answered from what it does tell: the links of the network, `/proc/stat`, `uptime`,
+`loadavg` and `version`; how a terminal is set, which a newer C library asks in a way that is refused there; and memory shared by a name
+lies in the root that is given.
+
+A unit is found again by its reference on Android as well: that needed the start of the system's first program, which an application is not
+shown there. The first process space of a boot is known by its number alone.
+
+**A top of the program's own without a boundary** (openkal 0.27.7, `KAL_PROCESS_PROP_GRANT_ROOT`): another directory than the
+caller's at `/`, without `KAL_SPAWN_CONFINE`. The program finds its grants, `/dev` and `/proc`.
+
+**The files of the network may lie elsewhere than in `/etc`** (`KAL_ETC`): on a system that keeps no name server in a file, as
+Android, whoever starts a program says which directory has them ([design notes](design.md#what-a-program-reads-of-the-network)).
+
+**A library that is opened in a program that set a named value begins as it should.** `environ` is a copy in the program's memory then, and
+what lay behind that was taken for what the kernel says of the program: an application of Android ended at its first question
+(`okl::auxval`), for each of them is such a program. The vectors are taken only where they read as the kernel's, and the kernel is asked otherwise.
+
+**A program begins with no signal held.** It had the mask of its caller, who had it of theirs: an application of Android holds
+`SIGUSR1` in all it starts, and a shell there never heard its own trap. Nothing above this interface can hold a signal or
+release one, so a mask that was passed on was nobody's choice.
+
+Corrected: a unit listed one program too many for a moment, while a program in it found out how names are given
+to others. The trial is of a group of its own now.
+
+An image that finds names by its loader starts others in a copy of its memory. With the memory itself it was left the names of the
+program it had started last, and two starts at once wrote over one another's (4 % more for a start there; elsewhere nothing changes).
 
 ## What 0.28.13 mends
 

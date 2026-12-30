@@ -28,6 +28,9 @@
 #include "lent.h"
 #include "refused.h"
 #include "unit.h"
+#if defined(OKL_LINUX_PROGRAMS)
+#include "linux/program.h"
+#endif
 #include <openkal/process.h>
 
 namespace {
@@ -152,9 +155,11 @@ struct making {
     char     at[24];     // where the new names are assembled; empty when they are the caller's
     okl_long self;       // this image's entry in the /proc the caller sees
     okl_long formats;    // the list of program formats, until it has its place
+    bool     rooted = false;    // another directory than the caller's at `/', and nothing that holds the program to it (rule 5)
     [[noreturn]] void stop(okl_long why) { fail(o.report, why); }
     void must(okl_long r) { if (failed(r)) stop(r); }
     bool confined() const { return (o.flags & confine) != 0; }
+    bool topped() const { return confined() || rooted; }
     // An own user space's root may undo what was arranged, so a program that is one,
     // or whose space needed one, runs one space further in.
     bool nested() const { return user == 0 || (o.flags & images) != 0; }
@@ -230,7 +235,11 @@ void make_devices(making& m) {
 // caller's own names where it is not.
 void arrange(making& m, int* tree) {
     okl_u32 first = 0;
-    if (m.confined()) {
+    if (m.topped()) {
+        // What a program needs in order to run is the caller's where nothing holds it.
+        static constexpr const char* needed[] = { "/dev", "/proc" };
+        okl_long callers[2] = { -1, -1 };
+        for (int i = 0; i < 2; ++i) if (m.rooted && !m.granted(needed[i])) callers[i] = copy_of(needed[i], kBeneath);
         // The new top lies over a directory every system has, whose content was needed
         // for nothing that is still to come.
         static constexpr const char* place[] = { "/tmp", "/mnt", "/usr", "/proc" };
@@ -252,13 +261,18 @@ void arrange(making& m, int* tree) {
             t << m.at << own;
             if (!given) m.must(sys(okl::nr_mkdirat, okl::at_fdcwd, as(p), 0755));
         }
-        if (!m.granted("/dev")) make_devices(m);
+        if (m.confined() && !m.granted("/dev")) make_devices(m);
+        for (int i = 0; i < 2; ++i) if (callers[i] >= 0) {
+            text t(p, sizeof p);
+            t << m.at << needed[i];
+            attach(callers[i], p);    // where the top has no directory for it there is none
+        }
         first = given ? 1 : 0;
     }
     for (okl_u32 i = first; i < m.o.count; ++i) {
         const char* name = m.name(i);
         // The directory there already, `/' above all, by which a program that asks finds the rest.
-        if (!m.confined() && !m.o.grants[i].read_only && same_node(m.o.grants[i].directory, name)) continue;
+        if (!m.topped() && !m.o.grants[i].read_only && same_node(m.o.grants[i].directory, name)) continue;
         char p[okl::max_name + 32];
         text t(p, sizeof p);
         t << m.at << name;
@@ -280,7 +294,7 @@ bool found(const making& m, const char* was, okl_long fd, char* out, okl_uptr ca
     }
     text t(out, cap);
     t << was;
-    return !m.confined() && t.ok && same_node(fd, out);
+    return !m.topped() && t.ok && same_node(fd, out);
 }
 
 // A CONFINED PROGRAM SHARES ITS STARTER'S TERMINAL, and may not put input into it: the
@@ -310,36 +324,20 @@ void hold_off_the_input() {
     sys(okl::nr_seccomp, 1 /* SET_MODE_FILTER */, 0, as(&program));
 }
 
-// The digits of the number a value was written for (process.cpp, `vector::stamp').
-void stamp(char** envp) {
-    static constexpr const char* key[] = { "KAL_PREOPENS=", "KAL_GRANT_RIGHTS=" };
-    for (char** e = envp; *e; ++e) {
-        for (const char* k : key) {
-            const char* rest = *e;
-            const char* s = k;
-            while (*s && *rest == *s) { ++rest; ++s; }
-            if (*s) continue;
-            okl_long v = sys(okl::nr_getpid);
-            char* d = *e + (rest - *e);
-            for (int i = 9; i >= 0; --i) { d[i] = static_cast<char>('0' + v % 10); v /= 10; }
-        }
-    }
-}
-
 // The program's own image: the names take its place, and it becomes the program.
 int become(void* arg) {
     making& m = *static_cast<making*>(arg);
     order& o = m.o;
     char path[okl::max_name + 32], program[okl::max_name + 32];
-    if (m.confined()) {
+    if (m.topped()) {
         text t(path, sizeof path);
-        if (!m.granted("/proc")) {
+        if (m.confined() && !m.granted("/proc")) {
             t << m.at << "/proc";
             if (const okl_long r = mount("proc", path, "proc", kNoSetuser | kNoDevices | kNoPrograms, nullptr); failed(r)) m.stop(refused(r));
         }
-        if (m.formats >= 0) m.place_formats();
+        if (m.confined() && m.formats >= 0) m.place_formats();
         if (o.count == 0 || !okl::equal(m.name(0), "/")) m.must(read_only(okl::at_fdcwd, m.at, 0));
-        if (!m.granted("/dev")) {
+        if (m.confined() && !m.granted("/dev")) {
             text d(path, sizeof path);
             d << m.at << "/dev";
             m.must(read_only(okl::at_fdcwd, path, 0));
@@ -402,6 +400,8 @@ trial attempt() {
     return sys(okl::nr_fsopen, as("overlay"), 1 /* CLOEXEC */) == -okl::e_nodev ? no_overlay : a_mount;
 }
 int attempt_and_end(void* by_the_helper) {
+    // Of a group of its own: whoever lists the programs of the unit this one is in is not to find a trial among them (clause 7.18).
+    sys(okl::nr_setpgid, 0, 0);
     if (by_the_helper != nullptr) {
         char* argv[] = { const_cast<char*>("openkal-start"), const_cast<char*>("probe"), nullptr };
         okl::replace(okl::nr_execve, as(kHelper), as(argv), as(argv + 2));
@@ -410,14 +410,17 @@ int attempt_and_end(void* by_the_helper) {
     sys(okl::nr_exit_group, attempt());
     for (;;) { }
 }
-trial attempted(bool by_the_helper) {
-    static constexpr okl_long bytes = 16384;
+// What it ended with, done by a process of its own in this one's memory; -1: it did not come to its end.
+int ended_with(int (*does)(void*), void* with) {
+    // Beneath the stack nothing is mapped that a call too deep for it could write to: this process has the memory of the one that asks.
+    static constexpr okl_long guard = 131072, bytes = guard + 65536;
     const okl_long stack = okl::mmap(0, bytes, okl::prot_read | okl::prot_write, okl::map_private | okl::map_anonymous, -1, 0);
-    if (failed(stack)) return no_mount;
+    if (failed(stack)) return -1;
+    sys(okl::nr_mprotect, stack, guard, 0);
     okl::ksigset every = okl::refused::every_other, mask = 0;
     sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, as(&every), as(&mask), sizeof every);
     // No signal at its end: a caller that handles its children's does not see this one.
-    const okl_long child = okl::clone_on_stack(&attempt_and_end, reinterpret_cast<char*>(stack) + bytes, kShareMemory | kWaitForStart, by_the_helper ? &g_yes : nullptr);
+    const okl_long child = okl::clone_on_stack(does, reinterpret_cast<char*>(stack) + bytes, kShareMemory | kWaitForStart, with);
     int status = -1;
     if (!failed(child)) {
         okl_long r;
@@ -425,10 +428,14 @@ trial attempted(bool by_the_helper) {
     }
     sys(okl::nr_rt_sigprocmask, 2, as(&mask), 0, sizeof mask);
     sys(okl::nr_munmap, stack, bytes);
-    return status == 0 ? a_mount : status == no_overlay << 8 ? no_overlay : no_mount;
+    return (status & 0x7f) == 0 ? status >> 8 : -1;
+}
+trial attempted(bool by_the_helper) {
+    const int r = ended_with(&attempt_and_end, by_the_helper ? &g_yes : nullptr);
+    return r == 0 ? a_mount : r == no_overlay ? no_overlay : no_mount;
 }
 
-enum way : int { not_asked = 0, no_way = 1, own_way = 2, helped = 3 };
+enum way : int { not_asked = 0, no_way = 1, own_way = 2, helped = 3, mapped = 4 /* linux/program.h */ };
 
 // HOW, WITHOUT TRYING WHERE A SETTING SAYS IT: a program that only asks what this
 // implementation can do reads two or three small files, once.
@@ -436,6 +443,10 @@ way chosen() {
     static int known = not_asked;
     int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
     if (k != not_asked) return static_cast<way>(k);
+#if defined(OKL_LINUX_PROGRAMS)
+    // An image in a start of that kind: there is no other way where it runs, or its own start had gone it.
+    if (okl::lnx::g_image) return mapped;
+#endif
     k = no_way;
     // Read-only copies of a tree of files, from Linux 5.12.
     if (sys(okl::nr_mount_setattr, -1, as(""), 0, 0, 0) != -okl::e_nosys && number_in("/proc/sys/user/max_user_namespaces", 1) != 0
@@ -451,6 +462,9 @@ way chosen() {
         else k = (!restricted && !filtered) || attempted(false) != no_mount ? own_way : no_way;
     }
     if (k == no_way && !failed(sys(okl::nr_faccessat, okl::at_fdcwd, as(kHelper), 1 /* X_OK */)) && attempted(true) != no_mount) k = helped;
+#if defined(OKL_LINUX_PROGRAMS)
+    if (k == no_way && okl::lnx::available()) k = mapped;
+#endif
     __atomic_store_n(&known, k, __ATOMIC_RELEASE);
     return static_cast<way>(k);
 }
@@ -541,10 +555,48 @@ okl_long copy_of(const char* name, okl_long flags) {
 
 okl_u32 available() {
     const way w = chosen();
+    if (w == mapped) return names | images;    // the loader of the programs is this image, which runs an image as well (linux/load.cpp)
     if (w != own_way && w != helped) return 0;
     // From Linux 6.7 a list of program formats is a user namespace's own.
     return names | confine | network | (kernel_from(6, 7) ? images : 0u);
 }
+#if defined(OKL_LINUX_PROGRAMS)
+// ASKED BY A FILE THAT IS NO PROGRAM: a system that starts files says so (ENOEXEC), one that starts none of these refuses it before it looks
+// what the file is. A process of its own asks: while a thread is at `execve', the kernel begins no other thread beside it (EAGAIN). It asks
+// the kernel itself, also in an image that finds names of its own: the question is not one of names.
+static int refused_to_start(void* file) {
+    const char* const none[] = { nullptr };
+    const okl_long r = okl::ask(okl::nr_execveat, *static_cast<okl_long*>(file), as(""), as(none), as(none), okl::at_empty_path);
+    okl::ask(okl::nr_exit_group, r == -okl::e_acces ? 1 : 0);
+    for (;;) { }
+}
+// Who holds programs by the names of their files (AppArmor) refuses the one asked by because it has none, and that says nothing of others.
+bool held_by_names() {
+    char label[256];
+    const okl_long n = okl::read_text(okl::at_fdcwd, "/proc/self/attr/apparmor/current", label, sizeof label);
+    // `unconfined', or a profile's name and how it holds: `busybox (unconfined)' holds nothing.
+    static constexpr okl_long whole = sizeof "unconfined\n" - 1, within = sizeof "unconfined)\n" - 1;
+    return n > 0 && !(n >= whole && okl::equal(label + n - whole, "unconfined\n")) && !(n >= within && okl::equal(label + n - within, "unconfined)\n"));
+}
+bool starts_what_the_system_refuses() {
+    static int known = 0;    // 1 yes, 2 no
+    int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (k == 0) {
+        k = 2;
+        if (chosen() == mapped && !held_by_names()) {
+            // Where files of memory are none that are executed unless it is said (vm.memfd_noexec), it is said.
+            okl_long f = sys(okl::nr_memfd_create, as("no program"), 1 | 0x10 /* MFD_CLOEXEC | MFD_EXEC */);
+            if (f == -okl::e_inval) f = sys(okl::nr_memfd_create, as("no program"), 1);
+            if (!failed(f)) {
+                if (ended_with(&refused_to_start, &f) == 1) k = 1;
+                sys(okl::nr_close, f);
+            }
+        }
+        __atomic_store_n(&known, k, __ATOMIC_RELEASE);
+    }
+    return k == 1;
+}
+#endif
 bool overlays() {
     static int known = 0;   // 1 yes, 2 no
     int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
@@ -576,6 +628,7 @@ bool kernel_from(int major, int minor) {
     return part[0] > major || (part[0] == major && part[1] >= minor);
 }
 bool by_helper() { return chosen() == helped; }
+bool by_this_image() { return chosen() == mapped; }
 
 okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long inside_group, okl_long group) {
     char b[64];
@@ -589,7 +642,25 @@ okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long in
     return one("gid_map", inside_group, group);
 }
 
+void stamp(char** envp) {
+    static constexpr const char* key[] = { "KAL_PREOPENS=", "KAL_GRANT_RIGHTS=" };
+    for (char** e = envp; *e; ++e) {
+        for (const char* k : key) {
+            const char* rest = *e;
+            const char* s = k;
+            while (*s && *rest == *s) { ++rest; ++s; }
+            if (*s) continue;
+            okl_long v = sys(nr_getpid);
+            char* d = *e + (rest - *e);
+            for (int i = 9; i >= 0; --i) { d[i] = static_cast<char>('0' + v % 10); v /= 10; }
+        }
+    }
+}
+
 [[noreturn]] void enter(order& o, char** argv, char** envp, char* stack) {
+#if defined(OKL_LINUX_PROGRAMS)
+    if (chosen() == mapped) lnx::begin(o, argv, envp);
+#endif
     making m{ o, argv, envp, stack, sys(nr_geteuid), sys(nr_getegid), {}, -1, -1 };
     m.self = openat(at_fdcwd, as("/proc/self"), o_path | o_directory | o_cloexec);
     m.must(m.self);
@@ -622,6 +693,7 @@ okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long in
     }
     if (o.flags & network) m.must(raise_loopback());
     if (o.flags & images)  m.must(m.formats = register_images(o.text(o.loader)));   // by its name, which the new names may cover
+    m.rooted = !m.confined() && o.count != 0 && equal(m.name(0), "/") && !same_node(o.grants[0].directory, "/");
     arrange(m, tree);
 
     if (!m.confined()) {

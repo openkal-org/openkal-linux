@@ -10,8 +10,8 @@ namespace okl::unit {
 // Whether a start may ask for one where this program runs (KAL_PROCESS_PROP_KEEP_UNIT).
 bool can_keep();
 
-// What a start and the image it starts say to one another. The image shares this program's memory until it
-// is replaced (process.cpp), and writes here where the group is.
+// What a start and the image it starts say to one another, in memory of both (process.cpp): the image writes
+// here where the group is.
 struct forming {
     char    name[64];
     char    path[640];
