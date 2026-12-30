@@ -55,6 +55,7 @@ okl_long replace(okl_long number, okl_long a, okl_long b, okl_long c, okl_long d
     return why;
 }
 
+// As the kernel laid them, one behind the other: what `_start' found.
 void record(int argc, char** argv, char** envp) {
     g_argc = argc; g_argv = argv; g_envp = envp;
     if (envp) {
@@ -112,6 +113,41 @@ bool plausible(int argc, char* const* argv, char* const* envp) {
 // there, and this path is not taken.
 extern "C" char** environ __attribute__((weak));
 
+// WHERE THE VECTORS ARE THE KERNEL'S OWN, WHAT IT SAYS OF THE PROGRAM LIES BEHIND THEM, and the first argument's text lies above that. So
+// nothing is read that is not between an array and a text the array names, and what is found is taken for that only where it reads as it.
+//
+// `environ' IS NOT ALWAYS THERE. A program that set a value has a copy of the array in memory of its own, and a library that is opened
+// afterwards is told of that one: every application of Android is such a program. What lay behind the copy was taken for what the kernel
+// says, and the first question for it ended the application (0.28.13).
+constexpr okl_uptr kVectors = okl_uptr{8} << 20;    // the most the kernel gives arguments and environment, and more
+bool near_above(const char* text, const void* array) {
+    const auto t = reinterpret_cast<okl_uptr>(text), a = reinterpret_cast<okl_uptr>(array);
+    return t > a && t - a < kVectors;
+}
+okl_ulong* facts_behind(int argc, char* const* argv) {
+    if (argc < 1 || !near_above(argv[0], argv)) return nullptr;
+    const auto* const over = reinterpret_cast<const okl_ulong*>(reinterpret_cast<okl_uptr>(argv[0]) & ~(sizeof(okl_ulong) - 1));
+    auto* a = reinterpret_cast<okl_ulong*>(const_cast<char**>(argv)) + argc + 1;
+    while (a < over && *a != 0) ++a;
+    while (a < over && *a == 0) ++a;    // one that was taken out of the environment has left a place
+    bool page = false;
+    for (okl_ulong* p = a; p + 1 < over; p += 2) {
+        if (p[0] == 0) return page ? a : nullptr;
+        if (p[0] > 4096) return nullptr;
+        if (p[0] == 6 /* AT_PAGESZ */) page = p[1] >= 4096 && (p[1] & (p[1] - 1)) == 0;
+    }
+    return nullptr;
+}
+// The same asked of the kernel, for a program whose vectors are not to be had.
+okl_ulong* facts_told() {
+    static okl_ulong said[128];
+    const okl_long f = okl::openat(okl::at_fdcwd, reinterpret_cast<okl_long>("/proc/self/auxv"), okl::o_rdonly | okl::o_cloexec, 0);
+    if (okl::failed(f)) return nullptr;
+    const okl_long n = okl::sys(okl::nr_read, f, reinterpret_cast<okl_long>(said), static_cast<okl_long>(sizeof said - 2 * sizeof said[0]));
+    okl::sys(okl::nr_close, f);
+    return n > 0 ? said : nullptr;
+}
+
 // The initial stack, whose shape is the ELF ABI's rather than any library's:
 //
 //     argc  argv[0] .. argv[argc-1]  NULL  envp[0] .. NULL  auxv...
@@ -124,14 +160,20 @@ extern "C" char** environ __attribute__((weak));
 // and is what clause 7.7 asks of an implementation that cannot know.
 bool recover(char*** argv_out, int* argc_out, char*** envp_out) {
     char** e = environ;
-    if (e == nullptr || e[-1] != nullptr) return false;
-    for (long k = 0; k <= 65536; ++k) {
+    if (e == nullptr || (e[0] != nullptr && !near_above(e[0], e)) || e[-1] != nullptr) return false;
+    constexpr okl_uptr page = 4096;
+    for (long k = 1; k <= 65536; ++k) {
         auto* slot = reinterpret_cast<long*>(e - 2 - k);
+        // Memory of a program's own has a beginning, before which there is nothing to read.
+        unsigned char is[16];
+        if (const auto at = reinterpret_cast<okl_uptr>(slot); at / page != (at + sizeof *slot) / page
+            && okl::failed(okl::sys(okl::nr_mincore, static_cast<okl_long>(at & ~okl_uptr{65535}), 65536, reinterpret_cast<okl_long>(is)))
+            && okl::failed(okl::sys(okl::nr_mincore, static_cast<okl_long>(at & ~(page - 1)), page, reinterpret_cast<okl_long>(is)))) return false;
         if (*slot != k) continue;
         char** candidate = e - 1 - k;
         bool holds = true;
         for (long i = 0; i < k && holds; ++i) if (candidate[i] == nullptr) holds = false;
-        if (!holds || candidate[k] != nullptr) continue;
+        if (!holds || candidate[k] != nullptr || facts_behind(static_cast<int>(k), candidate) == nullptr) continue;
         *argv_out = candidate; *argc_out = static_cast<int>(k); *envp_out = e;
         return true;
     }
@@ -195,8 +237,13 @@ bool recover(char*** argv_out, int* argc_out, char*** envp_out) {
 [[gnu::constructor(101)]] void capture(int argc, char** argv, char** envp) {
     if (okl::g_argv != nullptr) return;
     char** rargv = nullptr; char** renvp = nullptr; int rargc = 0;
-    if (recover(&rargv, &rargc, &renvp)) { okl::record(rargc, rargv, renvp); return; }
-    if (plausible(argc, argv, envp)) okl::record(argc, argv, envp);
+    if (!recover(&rargv, &rargc, &renvp)) {
+        if (plausible(argc, argv, envp)) rargv = argv, rargc = argc, renvp = envp;
+        else if (&environ != nullptr) renvp = environ;
+    }
+    okl::g_argc = rargc; okl::g_argv = rargv; okl::g_envp = renvp;
+    if (rargv != nullptr) okl::g_auxv = facts_behind(rargc, rargv);
+    if (okl::g_auxv == nullptr) okl::g_auxv = facts_told();
 }
 }  // namespace
 
