@@ -2,6 +2,8 @@
 //
 //     starter [--android <release>] [<name>=<directory>[:ro]]... -- <program> <arguments>...
 //     starter --beside <program>     the program, with the caller's names, while other contexts are begun
+//     starter --keep [<name>=<directory>]... -- <program> <arguments>...
+//                                    in a unit that keeps its programs, which is ended when two are in it
 //
 // The program finds the directories at their names. `unshare' is refused first, as Android refuses it; with a release, everything
 // beside that release's list raises a signal.
@@ -11,6 +13,8 @@
 #include <openkal/process.h>
 #include <openkal/stream.h>
 #include <openkal/task.h>
+#include <openkal/time.h>
+#include <openkal/version.h>
 #include <asm/unistd.h>
 #include "../../src/sys.h"
 #include "../android_calls.h"
@@ -127,6 +131,25 @@ int with_others_begun(kal_dir root, const char* program) {
     return b.result;
 }
 
+// A unit is the start's to form and the caller's to hold: what is in it is said to the caller, and ends by its word.
+int ends_with_its_unit(kal_job unit, kal_process p) {
+    kal_u64 ids[8];
+    kal_uintptr n = 0;
+    const auto until = [&](auto enough) {
+        for (int i = 0; i < 400; ++i) {
+            if (kal_process_job_members(unit, ids, 8, &n) == kal_ok && enough()) return true;
+            kal_time_sleep(5000000);
+        }
+        return false;
+    };
+    if (!until([&] { return n >= 2; })) ends("the unit does not hold what was started in it", static_cast<okl_long>(n));
+    if (const int r = kal_process_job_terminate(unit); r != kal_ok) ends("the unit is not ended", r);
+    int status = 0, ended = 0;
+    if (const int r = kal_process_wait(p, &status, &ended); r != kal_ok || ended == 0) ends("the program outlived its unit", r);
+    if (!until([&] { return n == 0; })) ends("a program outlived its unit", static_cast<okl_long>(n));
+    return 0;
+}
+
 }  // namespace
 
 extern "C" int main(int argc, char** argv, char** envp) {
@@ -148,6 +171,8 @@ extern "C" int main(int argc, char** argv, char** envp) {
     }
     if (!found) ends("the root is not to be had", 0);
     if (i + 1 < argc && okl::equal(argv[i], "--beside")) return with_others_begun(root, argv[i + 1]);
+    const bool keep = i < argc && okl::equal(argv[i], "--keep");
+    if (keep && ++i && (kal_props(KAL_IFACE_PROCESS) & KAL_PROCESS_PROP_KEEP_UNIT) == 0) ends("no unit is kept here", 0);
     static kal_preopen grants[32];
     kal_uintptr count = 0;
     const char* here = "/";
@@ -188,9 +213,11 @@ extern "C" int main(int argc, char** argv, char** envp) {
         for (kal_uintptr c = 0; c < l && holds; ++c) holds = argv[i][c] == grants[k].name[c];
         if (holds && argv[i][l] == '/') from = grants[k].dir, longest = l, program = argv[i] + l + 1;
     }
-    kal_spawn how{ from, work, nullptr, grants, count, KAL_SPAWN_GRANT_NAMES };
+    kal_job unit{};
+    kal_spawn how{ from, work, keep ? &unit : nullptr, grants, count, KAL_SPAWN_GRANT_NAMES | (keep ? kal_uintptr{KAL_SPAWN_KEEP_UNIT} : 0) };
     kal_process p{};
     if (const int r = kal_process_spawn(&how, program, okl::length(program), words, lengths, n, const_cast<const char**>(envp), theirs, m, nullptr, &p); r != kal_ok) ends(argv[i], r);
+    if (keep) return ends_with_its_unit(unit, p);
     int status = 0, ended = 0;
     if (const int r = kal_process_wait(p, &status, &ended); r != kal_ok) ends("cannot wait", r);
     if (ended != 0) ends("it was ended by the system", status);

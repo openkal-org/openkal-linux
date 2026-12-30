@@ -5,7 +5,8 @@
 #   tests/linux/programs.sh <starter> [<release of Android>|none]... [-- <case>...]
 #
 # <starter> is what tools/linux-programs.sh builds. With a release, a call beside its list raises a signal, as it does there. A case
-# whose program is not here is passed over, and said to be; NEED="git node" makes that a failure for these.
+# whose program is not here is passed over, and said to be; NEED="git node" makes that a failure for these, and `unit' for a unit that
+# keeps its programs.
 set -uo pipefail
 starter="$(realpath "$1")"; shift
 releases=(); cases=()
@@ -87,6 +88,13 @@ fi
 if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" beside "* ]]; then
     for _ in $(seq 200); do timeout 20 "$starter" --beside "$(realpath "$(type -P true)")" || { echo "ended with $?"; break; }; done > "$top/beside.said" 2>&1
     if [ -s "$top/beside.said" ]; then failed beside "$top/beside.said"; else passed beside; fi
+fi
+# What the started image says of its unit reaches the caller, who holds and ends it.
+if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" unit "* ]]; then
+    timeout 60 "$starter" --keep "/kept=$top" -- "$(realpath "$(type -P sh)")" -c 'setsid sleep 50 & exec sleep 50' > "$top/unit.said" 2>&1 < /dev/null; ended=$?
+    if [ $ended = 0 ]; then passed unit
+    elif [[ " ${NEED:-} " != *" unit "* ]] && grep -q "no unit is kept here" "$top/unit.said"; then echo "skip  unit: this system hands no control group to this user's programs"
+    else failed "unit ($ended)" "$top/unit.said"; fi
 fi
 echo "$fails failed"
 [ "$fails" = 0 ]

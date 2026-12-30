@@ -1422,9 +1422,6 @@ static int start_program(const kal_spawn* how,
         if (okl::unit::paused(how->job->h)) return kal_err_again;
         join = okl::unit::leader(how->job->h);
     }
-    okl::unit::forming forming;
-    if (keep) okl::unit::prepare(forming);
-
     const okl_long mine = bind ? okl::sys(okl::nr_getpid) : 0;
 
     // The bound is 3 + grant_count, because the placements below reach that far.
@@ -1459,18 +1456,21 @@ static int start_program(const kal_spawn* how,
     const okl_u32 last = (no_terminal ? okl::view::session : 0u) | (unit && join == 0 && into < 0 ? okl::view::group : 0u)
                        | (bind ? okl::view::bound : 0u) | (no_network ? okl::view::offline : 0u)
                        | (okl::g_pipe_started_ignored || okl::lent() ? 0u : okl::view::pipes);
+    // An image that lays the program out itself works out where its names lead on the way, in memory of its own: with this program's, a start
+    // left it the names of the program it had started, and two at once wrote over one another's. The stack is of both all the same, for what
+    // the image says to this program: where the unit is that it forms, in the highest part.
+    const bool apart = view.order != nullptr && okl::view::by_this_image();
+    const int until_replaced = (apart ? 0 : 0x100 /* CLONE_VM */) | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */;
+    const okl_long stack = okl::mmap(0, static_cast<okl_long>(kStartStack), okl::prot_read | okl::prot_write,
+                                     (apart ? okl::map_shared : okl::map_private) | okl::map_anonymous, -1, 0);
+    char* const top = reinterpret_cast<char*>(stack) + kStartStack - ((sizeof(okl::unit::forming) + 63) & ~okl_uptr{63});
+    auto* const forms = reinterpret_cast<okl::unit::forming*>(top);
+    if (keep && !okl::failed(stack)) okl::unit::prepare(*forms);
     const start_plan plan{ how, found.name, unled, granted, static_cast<int>(found.dir), w, in, ou, er, &args, &envs, &report, resolved,
                            named, use_name, join, mine,
                            &carry, confine, grant_rights, foreground,
-                           okl::sys(okl::nr_getpgid, 0), last, keep ? &forming : nullptr, into,
+                           okl::sys(okl::nr_getpgid, 0), last, keep ? forms : nullptr, into,
                            view.order, view.stack };
-    const okl_long stack = okl::mmap( 0, static_cast<okl_long>(kStartStack),
-                                    okl::prot_read | okl::prot_write,
-                                    okl::map_private | okl::map_anonymous, -1, 0);
-    // An image that lays the program out itself works out where its names lead on the way, in memory of its own: with this program's, a start
-    // left it the names of the program it had started, and two at once wrote over one another's.
-    const int until_replaced = (view.order != nullptr && okl::view::by_this_image() ? 0 : 0x100 /* CLONE_VM */) | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */;
-    char* const top = reinterpret_cast<char*>(stack) + kStartStack;
     okl::keeper keeper;   // of a program bound to this one's life (bound.h)
     const okl_long child = okl::failed(stack) ? stack
         : bind && !okl::in_the_first_context()
@@ -1478,6 +1478,8 @@ static int start_program(const kal_spawn* how,
             : okl::clone_on_stack(&start_image, top, until_replaced, const_cast<start_plan*>(&plan));
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&caller_mask), 0,
              sizeof caller_mask);
+    okl::unit::forming formed;
+    if (keep && !okl::failed(stack)) formed = *forms;
     if (!okl::failed(stack)) okl::sys(okl::nr_munmap, stack, static_cast<okl_long>(kStartStack));
     if (okl::failed(child)) { keeper.keep(0); report.close_both(); return okl::translate(child); }
 
@@ -1497,7 +1499,7 @@ static int start_program(const kal_spawn* how,
     // caller learns it; a later member joins one the caller already holds and
     // there is nothing to report.
     if (keep) {
-        const kal_uintptr word = okl::unit::keep(forming, program);
+        const kal_uintptr word = okl::unit::keep(formed, program);
         // No room to hold it: a unit that nobody can end is not left running.
         if (word == 0) {
             okl::sys(okl::nr_kill, program, 9 /* SIGKILL */);

@@ -714,7 +714,11 @@ jobs:
       - name: The loader
         run: OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/linux-programs.sh "$RUNNER_TEMP/starter" /usr/lib/llvm-18/bin
       - name: Each program does what it does by itself
-        run: NEED="bash python3 git node bun java" bash tests/linux/programs.sh "$RUNNER_TEMP/starter" none 10 12 14 15 16 17
+        run: |
+          # The user's service manager hands out the control groups that keep a unit's programs.
+          sudo loginctl enable-linger "$(id -un)"; export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          for _ in $(seq 100); do [ ! -S "$XDG_RUNTIME_DIR/systemd/private" ] || break; sleep 0.1; done
+          NEED="bash python3 git node bun java unit" bash tests/linux/programs.sh "$RUNNER_TEMP/starter" none 10 12 14 15 16 17
       - name: What it costs
         if: always()
         run: STRICT=1 bash tests/linux/cost.sh "$RUNNER_TEMP/starter"
