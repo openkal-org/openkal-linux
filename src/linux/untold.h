@@ -11,6 +11,11 @@ namespace okl::lnx {
 // The file `outside', which was refused, as a file of memory; an error's number where nothing is known of it.
 okl_long untold_file(const char* outside, okl_long flags);
 
+// How a terminal is set, which Android lets an application ask in the first way alone: a C library asks in the later one since glibc 2.42.
+// `now' is the later form of it, read or written.
+struct terminal_set { okl_u32 in, out, control, local; unsigned char line, keys[19]; okl_u32 in_speed, out_speed; };    // termios2
+okl_long terminal(okl_long descriptor, okl_long request, terminal_set& now);
+
 // The program's calls on a socket of the network's list (netlink): a port, a message, its name. `x' as the call has it.
 constexpr unsigned short kNetlink = 16;
 okl_long netlink_bind(const okl_long* x);

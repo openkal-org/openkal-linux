@@ -68,7 +68,7 @@ struct set {
             c_openat, c_newfstatat, c_statx, c_faccessat, c_faccessat2, c_readlinkat, c_execve, c_getcwd, c_chdir, c_unlinkat, c_mkdirat,
             c_mknodat, c_renameat, c_renameat2, c_linkat, c_symlinkat, c_fchmodat, c_fchmodat2, c_fchownat, c_utimensat, c_truncate, c_statfs,
             c_getxattr, c_lgetxattr, c_listxattr, c_llistxattr, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_inotify_add_watch,
-            c_connect, c_bind, c_getsockname, c_getpeername, c_accept, c_accept4, c_recvfrom, c_sendmsg, c_sendmmsg, c_fchdir, c_dup, c_fcntl, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_openat2, c_clone3,
+            c_connect, c_bind, c_getsockname, c_getpeername, c_accept, c_accept4, c_recvfrom, c_sendmsg, c_sendmmsg, c_fchdir, c_dup, c_fcntl, c_ioctl, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_openat2, c_clone3,
             c_io_uring_setup, c_sigaltstack, c_ppoll, c_epoll_pwait, c_epoll_pwait2, c_pselect6, c_sendto, c_close, c_dup3, c_close_range, c_mmap, c_mprotect,
 #if defined(__x86_64__)
             c_open, c_stat, c_lstat, c_access, c_readlink, c_creat, c_rename, c_mkdir, c_rmdir, c_link, c_unlink, c_symlink, c_chmod,
@@ -302,6 +302,7 @@ small at_once(okl_long n, const okl_long* x, okl_uptr stack, okl_long& r) {
     switch (n) {
         case c_close: return is_kept(x[0]) ? no : as_asked;
         case c_dup3:  return is_kept(x[1]) || shared().several != 0 ? no : as_asked;
+        case c_ioctl: return is_of_a_terminal(x[1]) ? no : as_asked;
         case c_dup:   return shared().several != 0 ? no : as_asked;
         case c_fcntl: return shared().several != 0 && makes_a_descriptor(x[1]) ? no : as_asked;
 #if defined(__x86_64__)

@@ -83,11 +83,17 @@ constexpr step kNoLinks[] = {
     { 0x20, 0, 0, 32 }, { 0x25, 0, 1, 20 },
     { 0x06, 0, 0, 0x7fff0000 }, { 0x06, 0, 0, 0x0005000d },
 };
+// The later way to ask how a terminal is set, which SELinux lets no application use (`unpriv_tty_ioctls'): by the request's lower half.
+constexpr step kNoTerminal[] = {
+    { 0x20, 0, 0, 0 }, { 0x15, 0, 5, static_cast<unsigned>(okl::nr_ioctl) }, { 0x20, 0, 0, 24 }, { 0x54, 0, 0, 0xffff },
+    { 0x35, 0, 2, 0x542a }, { 0x25, 1, 0, 0x542d }, { 0x06, 0, 0, 0x0005000d }, { 0x06, 0, 0, 0x7fff0000 },
+};
 void hold_to(int release) {
     unsigned bit = 0;
     for (unsigned k = 0; k < 6; ++k) if (kReleases[k] == release) bit = 1u << k;
     if (bit == 0) ends("no such release", release);
     refuse(kNoLinks, sizeof kNoLinks / sizeof kNoLinks[0]);
+    refuse(kNoTerminal, sizeof kNoTerminal / sizeof kNoTerminal[0]);
     static step code[2 * sizeof kCalls / sizeof kCalls[0] + 2];
     unsigned short n = 0;
     code[n++] = { 0x20, 0, 0, 0 };

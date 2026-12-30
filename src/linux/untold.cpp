@@ -61,6 +61,41 @@ okl_long untold_file(const char* outside, okl_long flags) {
     return f;
 }
 
+// --- terminals -----------------------------------------------------------------------------
+
+okl_long terminal(okl_long descriptor, okl_long request, terminal_set& now) {
+    if (const okl_long r = ask(c_ioctl, descriptor, request, as(&now)); r != -e_acces) return r;
+    // The first form has all but the speeds' numbers, which it tells by a code (CBAUD).
+    static constexpr okl_u32 known[] = { 0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400 };
+    static constexpr okl_u32 more[] = { 0, 57600, 115200, 230400, 460800, 500000, 576000, 921600, 1000000, 1152000, 1500000, 2000000, 2500000, 3000000, 3500000, 4000000 };
+    constexpr okl_u32 codes = 0x100f, any = 0x1000;
+    constexpr okl_long kFirst = 36;    // termios, which the later form begins with
+    struct { alignas(terminal_set) char at[kFirst]; } first;
+    const auto speed = [](okl_u32 code) { return (code & any) != 0 ? more[code & 15] : known[code & 15]; };
+    if (static_cast<unsigned>(request) == 0x802c542a) {
+        const okl_long r = ask(c_ioctl, descriptor, 0x5401 /* TCGETS */, as(&first));
+        if (failed(r)) return r;
+        copy(&now, first.at, kFirst);
+        now.out_speed = speed(now.control & codes);
+        const okl_u32 in = now.control >> 16 & codes;
+        now.in_speed = in == 0 ? now.out_speed : speed(in);
+        return r;
+    }
+    // A speed that has no code is that of a line, and no line is here.
+    terminal_set to = now;
+    if ((to.control & codes) == any) {
+        okl_u32 code = 15;    // B38400, a new terminal's
+        for (okl_u32 i = 0; i < 16; ++i) {
+            if (known[i] == to.out_speed) code = i;
+            if (i != 0 && more[i] == to.out_speed) code = any | i;
+        }
+        to.control = (to.control & ~codes) | code;
+    }
+    if ((to.control >> 16 & codes) == any) to.control &= ~(codes << 16);    // as the other one
+    copy(first.at, reinterpret_cast<const char*>(&to), kFirst);
+    return ask(c_ioctl, descriptor, 0x5402 /* TCSETS */ + (request & 0xffff) - 0x542b, as(&first));
+}
+
 // --- the network's links -------------------------------------------------------------------
 //
 // THE PROGRAM'S SOCKET IS REPLACED BY ONE OF THIS SYSTEM'S OWN KIND once the kernel has refused it the list: nobody but the kernel puts a

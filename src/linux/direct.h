@@ -30,6 +30,13 @@ inline constexpr where kWith[] = { { c_ppoll, 3 }, { c_epoll_pwait, 4 }, { c_epo
 inline constexpr int kDuplicates[] = { 0 /* F_DUPFD */, 1030 /* F_DUPFD_CLOEXEC */ };
 inline bool makes_a_descriptor(okl_long command) { return static_cast<int>(command) == kDuplicates[0] || static_cast<int>(command) == kDuplicates[1]; }
 
+// How a terminal is set, asked in the later way: with speeds of any number (untold.h).
+inline constexpr unsigned kTerminal[] = { 0x802c542a /* TCGETS2 */, 0x402c542b /* TCSETS2 */, 0x402c542c /* TCSETSW2 */, 0x402c542d /* TCSETSF2 */ };
+inline bool is_of_a_terminal(okl_long request) {
+    for (const unsigned r : kTerminal) if (static_cast<unsigned>(request) == r) return true;
+    return false;
+}
+
 // WHETHER THE PROGRAM HAS SAID WHAT IT DOES AT A SIGNAL that may come at any time: only then are they held while a call is answered. What
 // its own instructions raise does not come from an answer.
 void says_what_it_does(int signal, const k_sigaction& a);

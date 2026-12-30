@@ -105,7 +105,9 @@ top that is given, if there is one.
 **What the system does not tell** (`src/linux/untold.h`). Android refuses an application the list of the network's links, and the
 files of `/proc` that say since when the system runs and how busy it is. A server that prints its addresses, `ps` and a runtime
 that counts processors ask for them. Where the system refuses, and only there, the loader answers with what it is told in other
-ways: the links that have an address, without that of the hardware, and `stat`, `uptime`, `loadavg` and `version`. What the
+ways: the links that have an address, without that of the hardware, and `stat`, `uptime`, `loadavg` and `version`. How a
+terminal is set it lets an application ask in the first way alone (`TCGETS`), and a C library asks in the later one since glibc 2.42
+(`TCGETS2`): without an answer `tty` says there is none. What the
 processors did is not known, and said to be nothing.
 
 **An image in such a start** is run by its loader, which is this program: nothing is mapped, and what the loader asks by a name

@@ -157,6 +157,17 @@ bool empty(okl_long name) { return there(name, 1) && *name_in(name) == 0; }
     return r;
 }
 
+// How a terminal is set, and other things of a descriptor.
+[[gnu::noinline]] okl_long control(const okl_long* x) {
+    if (!is_of_a_terminal(x[1])) return as_it_is(c_ioctl, x);
+    terminal_set now;
+    const bool asks = static_cast<unsigned>(x[1]) == kTerminal[0];
+    if (asks ? !writable(x[2], sizeof now) : !there(x[2], sizeof now)) return -e_fault;
+    if (!asks) copy(&now, reinterpret_cast<const void*>(x[2]), sizeof now);
+    const okl_long r = terminal(x[0], x[1], now);
+    if (asks && !failed(r)) copy(reinterpret_cast<void*>(x[2]), &now, sizeof now);
+    return r;
+}
 // One more descriptor of the same.
 okl_long once_more(okl_long n, const okl_long* x) {
     const okl_long r = as_it_is(n, x);
@@ -701,6 +712,7 @@ okl_long answer(okl_long n, okl_long* x, interrupted* by) {
         case c_close: return is_kept(x[0]) ? -e_badf : as_it_is(n, x);
         case c_dup3:  return is_kept(x[1]) ? -e_badf : once_more(n, x);
         case c_dup: case c_fcntl: return once_more(n, x);
+        case c_ioctl: return control(x);
         case c_close_range: {
             const auto from = static_cast<unsigned>(x[0]), to = static_cast<unsigned>(x[1]), one = static_cast<unsigned>(kept);
             if (from > one + 1 || to < one) return as_it_is(n, x);

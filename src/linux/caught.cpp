@@ -67,7 +67,7 @@ struct filter {
 // A number, and what is looked at then: where the call was made, or first an argument (`tests').
 struct listed { unsigned call; int test; };
 constexpr int kNone = -1, kFew = 10;
-constexpr int kTests = sizeof kKept / sizeof kKept[0] + sizeof kWith / sizeof kWith[0] + 2;
+constexpr int kTests = sizeof kKept / sizeof kKept[0] + sizeof kWith / sizeof kWith[0] + 3;
 constexpr int kListed = sizeof kAlways / sizeof kAlways[0] + 1 + kTests;
 static_assert(3 + kListed + 2 * kListed / kFew + 5 * kTests + 9 < 256);    // a step is no further away than it can be said
 
@@ -89,6 +89,7 @@ int compose(filter& f, int kept, bool several) {
     for (const auto& w : kWith) put(w.call, test++);
     put(c_close_range, test++);
     if (several) put(c_dup, kNone), put(c_fcntl, test);
+    put(c_ioctl, ++test);
     // Twice: the first time says where each part is.
     int allowed = 0, asked = 0, tests[kTests]{};
     for (int pass = 0; pass < 2; ++pass) {
@@ -132,6 +133,9 @@ int compose(filter& f, int kept, bool several) {
         tests[test++] = f.n;
         f.add(kLoad, argument(1, false));
         for (const int c : kDuplicates) f.add(kIs, static_cast<unsigned>(c), over(asked), c == kDuplicates[1] ? over(allowed) : 0);
+        tests[test++] = f.n;
+        f.add(kLoad, argument(1, false));
+        for (const unsigned c : kTerminal) f.add(kIs, c, over(asked), c == kTerminal[3] ? over(allowed) : 0);
         allowed = f.n;
         f.add(kEnd, kAllow);
         asked = f.n;

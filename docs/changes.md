@@ -29,7 +29,8 @@ Android refuses an application of x86_64 the calls a later one took the place of
 C library asks them, and the loader answers each by the later one. arm64 never had them.
 
 What Android refuses to tell an application is answered from what it does tell: the links of the network, `/proc/stat`, `uptime`,
-`loadavg` and `version`; and memory shared by a name lies in the root that is given.
+`loadavg` and `version`; how a terminal is set, which a newer C library asks in a way that is refused there; and memory shared by a name
+lies in the root that is given.
 
 A unit is found again by its reference on Android as well: that needed the start of the system's first program, which an application is not
 shown there. The first process space of a boot is known by its number alone.
