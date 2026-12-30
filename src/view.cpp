@@ -412,9 +412,11 @@ int attempt_and_end(void* by_the_helper) {
 }
 // What it ended with, done by a process of its own in this one's memory; -1: it did not come to its end.
 int ended_with(int (*does)(void*), void* with) {
-    static constexpr okl_long bytes = 16384;
+    // Beneath the stack nothing is mapped that a call too deep for it could write to: this process has the memory of the one that asks.
+    static constexpr okl_long guard = 131072, bytes = guard + 65536;
     const okl_long stack = okl::mmap(0, bytes, okl::prot_read | okl::prot_write, okl::map_private | okl::map_anonymous, -1, 0);
     if (failed(stack)) return -1;
+    sys(okl::nr_mprotect, stack, guard, 0);
     okl::ksigset every = okl::refused::every_other, mask = 0;
     sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, as(&every), as(&mask), sizeof every);
     // No signal at its end: a caller that handles its children's does not see this one.
@@ -441,6 +443,10 @@ way chosen() {
     static int known = not_asked;
     int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
     if (k != not_asked) return static_cast<way>(k);
+#if defined(OKL_LINUX_PROGRAMS)
+    // An image in a start of that kind: there is no other way where it runs, or its own start had gone it.
+    if (okl::lnx::g_image) return mapped;
+#endif
     k = no_way;
     // Read-only copies of a tree of files, from Linux 5.12.
     if (sys(okl::nr_mount_setattr, -1, as(""), 0, 0, 0) != -okl::e_nosys && number_in("/proc/sys/user/max_user_namespaces", 1) != 0
@@ -556,11 +562,12 @@ okl_u32 available() {
 }
 #if defined(OKL_LINUX_PROGRAMS)
 // ASKED BY A FILE THAT IS NO PROGRAM: a system that starts files says so (ENOEXEC), one that starts none of these refuses it before it looks
-// what the file is. A process of its own asks: while a thread is at `execve', the kernel begins no other thread beside it (EAGAIN).
+// what the file is. A process of its own asks: while a thread is at `execve', the kernel begins no other thread beside it (EAGAIN). It asks
+// the kernel itself, also in an image that finds names of its own: the question is not one of names.
 static int refused_to_start(void* file) {
     const char* const none[] = { nullptr };
-    const okl_long r = sys(okl::nr_execveat, *static_cast<okl_long*>(file), as(""), as(none), as(none), okl::at_empty_path);
-    sys(okl::nr_exit_group, r == -okl::e_acces ? 1 : 0);
+    const okl_long r = okl::ask(okl::nr_execveat, *static_cast<okl_long*>(file), as(""), as(none), as(none), okl::at_empty_path);
+    okl::ask(okl::nr_exit_group, r == -okl::e_acces ? 1 : 0);
     for (;;) { }
 }
 bool starts_what_the_system_refuses() {
