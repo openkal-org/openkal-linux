@@ -749,7 +749,7 @@ okl_long answer(okl_long n, okl_long* x, interrupted* by) {
             return r;
         }
         // Asked here where the kernel holds the program (held.h).
-        case c_listen: return guarded_listen(x[0], x[1]);
+        case c_listen: return shared().guarded != 0 ? guarded_listen(x[0], x[1]) : as_it_is(n, x);    // an image asks this of every start with names
         // A pair that keeps messages apart: of the kind that is connected, which sends to nobody else.
         case c_socketpair: if (x[0] == kUnix && (x[1] & 0xf) == 2 /* SOCK_DGRAM */) x[1] = (x[1] & ~okl_long{0xf}) | 5 /* SOCK_SEQPACKET */; return as_it_is(n, x);
         case c_setuid: case c_setgid: case c_setreuid: case c_setregid: case c_setresuid: case c_setresgid: return to_who_one_is(n, x);

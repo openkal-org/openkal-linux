@@ -220,11 +220,14 @@ okl_long find_covered(const book& b, covered& out) {
 okl_long hold_to_grants(const book& b, const covered& parts) {
     const int abi = landlock();
     if (abi < kLeast) return -e_nosys;
-    // Everything its version knows of files; to listen, where the network is the start's own; signals and nameless sockets, to its own.
-    struct { okl_u64 files, ports, scope; } all{ (okl_u64{1} << (abi >= 5 ? 16 : 15)) - 1, abi >= 4 && b.network != 0 ? okl_u64{3} : 0, abi >= 6 && b.guarded == 2 ? okl_u64{3} : 0 };
+    // Everything its version knows of files, where it is held to its grants; to listen, where the network is the start's own; signals and
+    // nameless sockets, to its own.
+    const bool confined = b.guarded == 2;
+    struct { okl_u64 files, ports, scope; } all{ confined ? (okl_u64{1} << (abi >= 5 ? 16 : 15)) - 1 : 0, abi >= 4 && b.network != 0 ? okl_u64{3} : 0, abi >= 6 && b.guarded == 2 ? okl_u64{3} : 0 };
     const okl_long size = abi >= 6 ? 24 : abi >= 4 ? 16 : 8;
-    const okl_long rules = ask(nr_landlock_create_ruleset, as(&all), size, 0);
-    if (failed(rules)) return rules;
+    const bool any = (all.files | all.ports | all.scope) != 0;
+    const okl_long rules = any ? ask(nr_landlock_create_ruleset, as(&all), size, 0) : -1;
+    if (any && failed(rules)) return rules;
     constexpr okl_u64 starts = 1, reads = 4, lists = 8, writes = 2, controls = okl_u64{1} << 15;
     struct __attribute__((packed)) { okl_u64 allowed; int parent; } rule{};
     const auto allow = [&](okl_long fd, okl_u64 what) {
@@ -237,7 +240,7 @@ okl_long hold_to_grants(const book& b, const covered& parts) {
         return ask(nr_landlock_add_rule, rules, 1 /* PATH_BENEATH */, as(&rule), 0);
     };
     okl_long why = 0;
-    for (okl_u32 i = 0; i < b.count && !failed(why); ++i) {
+    if (confined) for (okl_u32 i = 0; i < b.count && !failed(why); ++i) {
         const grant& g = b.all[i];
         const char* const source = g.m == 0 ? "/" : b.text(g.source);
         if (is_the_guards(b.text(g.name))) continue;
@@ -283,10 +286,10 @@ okl_long hold_to_grants(const book& b, const covered& parts) {
         ask(nr_close, fd);
     }
     // This image, by which every program of the start is begun, and what they share.
-    if (!failed(why)) why = allow(b.kept + 1, starts | reads);
+    if (!failed(why) && confined) why = allow(b.kept + 1, starts | reads);
     if (!failed(why)) why = ask(nr_prctl, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0, 0, 0);
-    if (!failed(why)) why = ask(nr_landlock_restrict_self, rules, 0);
-    ask(nr_close, rules);
+    if (!failed(why) && any) why = ask(nr_landlock_restrict_self, rules, 0);
+    if (any) ask(nr_close, rules);
     if (failed(why)) return why;
     static constinit filter f{};
     compose(f, b.network != 0, b.guarded == 2, abi < 6);
