@@ -4,8 +4,8 @@
 #
 #   tests/linux/cost.sh <starter> [<rounds>]
 #
-# On a machine of GitHub for aarch64 a build of 120 small files takes 6 to 7 % longer, a program that is started alone 0.1 ms, and one that
-# bash starts 0.15 ms (2026-12-30). Where STRICT is set, 15 % and 0.3 ms are a failure: these machines differ among each other by half.
+# On GitHub's machines a build of 120 small files takes 9 to 10 % longer, and a program that bash starts 0.13 ms (x86_64) or 0.18 ms
+# (aarch64; 2026-12-30). Where STRICT is set, 15 % and 0.3 ms are a failure: these machines differ among each other by half.
 set -uo pipefail
 starter="$(realpath "$1")"; rounds="${2:-5}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT; cd "$work"

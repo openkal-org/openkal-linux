@@ -115,8 +115,8 @@ known by its note (openkal, clause 12.4, type 7), and this one does what it was 
 What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of
 `tools/linux-programs.sh`; `--no-relax` is among them because lld before 19 shortens an address above 4 GiB to its lower half.
 
-The cost, in GitHub's machines (`tests/linux/cost.sh`): a build of some hundred small programs takes 6 % longer on aarch64
-and 10 % on x86_64, and a program's start 0.1 to 0.2 ms.
+The cost, in GitHub's machines (`tests/linux/cost.sh`): a build of some hundred small programs takes 10 % longer on both
+architectures, and a program's start 0.13 ms on x86_64 and 0.18 ms on aarch64.
 
 ## What a program reads of the network
 
