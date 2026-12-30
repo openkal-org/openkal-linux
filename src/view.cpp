@@ -570,12 +570,18 @@ static int refused_to_start(void* file) {
     okl::ask(okl::nr_exit_group, r == -okl::e_acces ? 1 : 0);
     for (;;) { }
 }
+// Who holds programs by the names of their files (AppArmor) refuses the one asked by because it has none, and that says nothing of others.
+static bool held_by_names() {
+    char label[256];
+    const okl_long n = okl::read_text(okl::at_fdcwd, "/proc/self/attr/apparmor/current", label, sizeof label);
+    return n > 0 && !okl::equal(label, "unconfined\n");
+}
 bool starts_what_the_system_refuses() {
     static int known = 0;    // 1 yes, 2 no
     int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
     if (k == 0) {
         k = 2;
-        if (chosen() == mapped) {
+        if (chosen() == mapped && !held_by_names()) {
             okl_long f = sys(okl::nr_memfd_create, as("no program"), 1 /* MFD_CLOEXEC */);
             if (!failed(f)) {
                 if (ended_with(&refused_to_start, &f) == 1) k = 1;
