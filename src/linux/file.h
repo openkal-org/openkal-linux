@@ -13,7 +13,7 @@ struct header {
     unsigned short size, part_size, part_count, section_size, section_count, names;
 };
 struct part { unsigned type, flags; okl_u64 offset, at, physical, in_file, in_memory, align; };
-inline constexpr unsigned kLoaded = 1, kInterpreter = 3, kNote = 4;
+inline constexpr unsigned kLoaded = 1, kInterpreter = 3, kNote = 4, kStack = 0x6474e551;
 inline constexpr unsigned short kFixed = 2, kAnywhere = 3;
 #if defined(__x86_64__)
 inline constexpr unsigned short kMachine = 62;

@@ -7,6 +7,8 @@ namespace okl::lnx {
 enum : okl_long {
     c_io_uring_setup = 425, c_clone3 = 435, c_close_range = 436, c_openat2 = 437, c_faccessat2 = 439,
     c_epoll_pwait2 = 441, c_fchmodat2 = 452,
+    c_open_tree = 428, c_fspick = 433, c_setxattrat = 463, c_getxattrat = 464, c_listxattrat = 465, c_removexattrat = 466,
+    c_open_tree_attr = 467, c_file_getattr = 468, c_file_setattr = 469,
 #if defined(__x86_64__)
     c_open = 2, c_stat = 4, c_lstat = 6, c_access = 21, c_dup2 = 33, c_rename = 82, c_mkdir = 83, c_rmdir = 84, c_creat = 85, c_link = 86,
     c_unlink = 87, c_symlink = 88, c_readlink = 89, c_chmod = 90, c_chown = 92, c_lchown = 94, c_utime = 132, c_mknod = 133, c_utimes = 235,
@@ -20,6 +22,8 @@ enum : okl_long {
     c_readlinkat = 267, c_fchmodat = 268, c_faccessat = 269, c_utimensat = 280, c_renameat2 = 316, c_execve = 59, c_execveat = 322, c_statx = 332,
     c_connect = 42, c_bind = 49, c_sendto = 44, c_getsockname = 51, c_uname = 63, c_name_to_handle_at = 303, c_rt_sigaction = 13, c_rt_sigprocmask = 14, c_rt_sigsuspend = 130,
     c_mmap = 9, c_mprotect = 10, c_mremap = 25, c_sigaltstack = 131, c_ppoll = 271, c_pselect6 = 270, c_epoll_pwait = 281, c_close = 3, c_dup3 = 292,
+    c_accept = 43, c_accept4 = 288, c_recvfrom = 45, c_getpeername = 52, c_sendmsg = 46, c_sendmmsg = 307, c_fchdir = 81, c_dup = 32, c_fcntl = 72,
+    c_fanotify_mark = 301, c_chroot = 161, c_mount = 165, c_umount2 = 166, c_pivot_root = 155,
     c_setuid = 105, c_setgid = 106, c_setreuid = 113, c_setregid = 114, c_setresuid = 117, c_setresgid = 119,
 #else
     c_truncate = 45, c_getcwd = 17, c_chdir = 49, c_statfs = 43, c_setxattr = 5, c_lsetxattr = 6, c_getxattr = 8, c_lgetxattr = 9,
@@ -28,6 +32,8 @@ enum : okl_long {
     c_readlinkat = 78, c_fchmodat = 53, c_faccessat = 48, c_utimensat = 88, c_renameat2 = 276, c_execve = 221, c_execveat = 281, c_statx = 291,
     c_connect = 203, c_bind = 200, c_sendto = 206, c_getsockname = 204, c_uname = 160, c_name_to_handle_at = 264, c_rt_sigaction = 134, c_rt_sigprocmask = 135, c_rt_sigsuspend = 133,
     c_mmap = 222, c_mprotect = 226, c_mremap = 216, c_sigaltstack = 132, c_ppoll = 73, c_pselect6 = 72, c_epoll_pwait = 22, c_close = 57, c_dup3 = 24,
+    c_accept = 202, c_accept4 = 242, c_recvfrom = 207, c_getpeername = 205, c_sendmsg = 211, c_sendmmsg = 269, c_fchdir = 50, c_dup = 23, c_fcntl = 25,
+    c_fanotify_mark = 263, c_chroot = 51, c_mount = 40, c_umount2 = 39, c_pivot_root = 41,
     c_setuid = 146, c_setgid = 144, c_setreuid = 145, c_setregid = 143, c_setresuid = 147, c_setresgid = 149,
 #endif
 };

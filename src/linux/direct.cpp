@@ -68,7 +68,7 @@ struct set {
             c_openat, c_newfstatat, c_statx, c_faccessat, c_faccessat2, c_readlinkat, c_execve, c_getcwd, c_chdir, c_unlinkat, c_mkdirat,
             c_mknodat, c_renameat, c_renameat2, c_linkat, c_symlinkat, c_fchmodat, c_fchmodat2, c_fchownat, c_utimensat, c_truncate, c_statfs,
             c_getxattr, c_lgetxattr, c_listxattr, c_llistxattr, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_inotify_add_watch,
-            c_connect, c_bind, c_getsockname, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_openat2, c_clone3,
+            c_connect, c_bind, c_getsockname, c_getpeername, c_accept, c_accept4, c_recvfrom, c_sendmsg, c_sendmmsg, c_fchdir, c_dup, c_fcntl, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_openat2, c_clone3,
             c_io_uring_setup, c_sigaltstack, c_ppoll, c_epoll_pwait, c_epoll_pwait2, c_pselect6, c_sendto, c_close, c_dup3, c_close_range, c_mmap, c_mprotect,
 #if defined(__x86_64__)
             c_open, c_stat, c_lstat, c_access, c_readlink, c_creat, c_rename, c_mkdir, c_rmdir, c_link, c_unlink, c_symlink, c_chmod,
@@ -124,11 +124,23 @@ void write_part(char* to, okl_uptr at, okl_uptr after, okl_long n) {
     write_jump(to + 27, at + 27, after);
 }
 #else
-okl_uptr begins(okl_uptr after, okl_long) { return *reinterpret_cast<const okl_u32*>(after - 4) == 0xd4000001u ? after - 4 : 0; }
+okl_uptr begins(okl_uptr after, okl_long) {
+    const auto* const w = reinterpret_cast<const okl_u32*>(after - 4);
+    // What stands before it may be on the page before, if there is one.
+    okl_uptr from = (after - 4) & ~(g_page - 1);
+    unsigned char is;
+    if (after - from < 64 && !failed(ask(nr_mincore, static_cast<okl_long>(from - g_page), static_cast<okl_long>(g_page), as(&is)))) from -= g_page;
+    return *w == 0xd4000001u && is_replaceable(w, reinterpret_cast<const okl_u32*>(from)) ? after - 4 : 0;
+}
 okl_u32 branch(okl_uptr from, okl_uptr there) { return 0x14000000u | (static_cast<okl_u32>(static_cast<okl_long>(there - from) >> 2) & 0x03ffffffu); }
 
 }  // namespace
 
+bool is_replaceable(const okl_u32* w, const okl_u32* from) {
+    if (w[1] != 0xd65f03c0u) return true;    // ret
+    for (int back = 0; back < 10 && w > from; ++back) if (*--w == 0xaa0103e8u) return false;    // mov x8,x1
+    return true;
+}
 void seen_by_instructions(char* at, okl_uptr n) {
     okl_u64 kind;
     __asm__("mrs %0,ctr_el0" : "=r"(kind));
@@ -268,11 +280,79 @@ void again(okl_uptr after, okl_long n) {
 
 // --- a call that comes ---------------------------------------------------------------------
 
-// Before anything of the program's but its general registers is kept. The stack this call is answered on; 0: it is to be asked as it is.
-extern "C" [[gnu::visibility("hidden")]] okl_uptr okl_lnx_where(okl_ulong n, okl_uptr stack) {
-    return !answered_here(n) || on_a_signal_stack(stack) ? 0 : take_stack();
+bool g_interrupted = false;
+void says_what_it_does(int signal, const k_sigaction& a) {
+    constexpr okl_uptr kRaised = 1u << 4 | 1u << 5 | 1u << 6 | 1u << 7 | 1u << 8 | 1u << 11;    // ILL TRAP ABRT BUS FPE SEGV
+    if (reinterpret_cast<okl_uptr>(a.handler) > 1 && (signal > 31 || (kRaised >> signal & 1) == 0)) __atomic_store_n(&g_interrupted, true, __ATOMIC_RELAXED);
 }
-extern "C" [[gnu::visibility("hidden")]] void okl_lnx_give(okl_uptr end) { give_stack(end); }
+bool may_be_interrupted() { return __atomic_load_n(&g_interrupted, __ATOMIC_RELAXED); }
+
+// THOSE THAT CARRY NO NAME are answered at once, on the program's stack: a program that starts another one says what is to be done at each of
+// 64 signals. What they ask for but SIGSYS, which stays this image's, is the kernel's to do.
+enum small : int { no, as_asked, done };
+small at_once(okl_long n, const okl_long* x, okl_uptr stack, okl_long& r) {
+    constexpr ksigset kThis = ksigset{1} << 30;
+    // Behind the stack's end, on the same page, there is what it says; elsewhere the kernel is asked, as calls.cpp does.
+    const auto there = [&](okl_long at, okl_uptr bytes) {
+        const auto from = static_cast<okl_uptr>(at), last = from + bytes - 1;
+        if (from >= stack && last / 4096 == stack / 4096) return true;
+        return is_there(from) && (from / 4096 == last / 4096 || is_there(last));
+    };
+    const auto is_kept = [&](okl_long fd) { return static_cast<int>(fd) == shared().kept || static_cast<int>(fd) == shared().kept + 1; };
+    switch (n) {
+        case c_close: return is_kept(x[0]) ? no : as_asked;
+        case c_dup3:  return is_kept(x[1]) || shared().several != 0 ? no : as_asked;
+        case c_dup:   return shared().several != 0 ? no : as_asked;
+        case c_fcntl: return shared().several != 0 && makes_a_descriptor(x[1]) ? no : as_asked;
+#if defined(__x86_64__)
+        case c_dup2:  return is_kept(x[1]) || shared().several != 0 ? no : as_asked;
+#endif
+        case c_rt_sigprocmask: {
+            ksigset set;
+            const bool changed = x[1] != 0 && x[3] == sizeof set && static_cast<int>(x[0]) != 1 /* SIG_UNBLOCK */ && there(x[1], sizeof set);
+            if (changed) set = *reinterpret_cast<const ksigset*>(x[1]) & ~kThis;
+            r = ask(n, x[0], changed ? as(&set) : x[1], x[2], x[3]);    // the kernel says what is wrong with it otherwise
+            return done;
+        }
+        case c_rt_sigaction: {
+            if (static_cast<int>(x[0]) == 31) return no;
+            k_sigaction a;
+            const bool changed = x[1] != 0 && there(x[1], sizeof a);
+            if (changed) a = *reinterpret_cast<const k_sigaction*>(x[1]), a.mask &= ~kThis, says_what_it_does(static_cast<int>(x[0]), a);
+            r = ask(n, x[0], changed ? as(&a) : x[1], x[2], x[3]);
+            return done;
+        }
+        default: return no;
+    }
+}
+
+// Before anything of the program's but its general registers is kept. The stack this call is answered on; 0: it is to be asked as it is;
+// 1: it was answered, and `x' has the result.
+extern "C" [[gnu::visibility("hidden")]] okl_uptr okl_lnx_where(okl_ulong n, okl_uptr stack, okl_long* x) {
+    if (!answered_here(n)) return 0;
+    for (const auto& w : kWith) if (static_cast<okl_long>(n) == w.call && x[w.argument] == 0) return 0;
+    if (on_a_signal_stack(stack)) return 0;
+#if defined(__x86_64__)
+    constexpr int result = 6;
+#else
+    constexpr int result = 0;
+#endif
+    if (const small is = at_once(static_cast<okl_long>(n), x, stack, x[result]); is != no) return is == done;
+    return take_stack();
+}
+// The program is on its own stack again. What was held comes now, and what may wait is asked; the result of the call.
+extern "C" [[gnu::visibility("hidden")]] okl_long okl_lnx_end(okl_uptr end, okl_long r) {
+    const auto& a = *reinterpret_cast<const direct*>(end - kDirect);
+    const ksigset mask = a.mask;
+    const bool waits = a.by.waits >= 0;
+    const bool held = a.by.held != nullptr;
+    if (!waits) give_stack(end);
+    if (held) ask(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, as(&mask), 0, sizeof mask);
+    if (!waits) return r;
+    r = ask(a.by.waits, a.by.x[0], a.by.x[1], a.by.x[2], a.by.x[3], a.by.x[4], a.by.x[5]);
+    give_stack(end);
+    return r;
+}
 
 }  // namespace okl::lnx
 #endif

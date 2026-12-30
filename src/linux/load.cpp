@@ -30,7 +30,7 @@ okl_long opened(const char* name, place& p) {
 }
 
 okl_uptr g_page = 4096;
-struct laid { okl_uptr moved, entry, parts; okl_long count; bool interpreted; };
+struct laid { okl_uptr moved, entry, parts; okl_long count; bool interpreted, runs_its_stack; };
 
 // `number': of those that are ready, or -1.
 void lay(okl_long f, int number, const char* name, laid& out) {
@@ -40,10 +40,11 @@ void lay(okl_long f, int number, const char* name, laid& out) {
     if (all == nullptr) ends("is no program of this machine", name);
     const header& h = b.head();
     okl_u64 low = ~okl_u64{0}, high = 0, align = page;
-    out.interpreted = false;
+    out.interpreted = out.runs_its_stack = false;
     for (int i = 0; i < h.part_count; ++i) {
         const part& p = all[i];
         if (p.type == kInterpreter) out.interpreted = true;
+        if (p.type == kStack) out.runs_its_stack = (p.flags & 1) != 0;
         if (p.type != kLoaded) continue;
         if (p.at < low) low = p.at;
         if (p.at + p.in_memory > high) high = p.at + p.in_memory;
@@ -251,8 +252,8 @@ okl_long start(const char* name, char* const* argv, char* const* envp) {
     if (image) {
         const char* last = program;
         for (const char* s = program; *s != 0; ++s) if (*s == '/' && s[1] != 0) last = s + 1;
-        m << kRole << static_cast<okl_u64>(shared().kept) << " 0 " << last;
-    } else m << kRole << static_cast<okl_u64>(shared().kept) << " 1 " << static_cast<okl_u64>(own - at) << " " << static_cast<okl_u64>(f.program) << " "
+        m << kRole << static_cast<okl_u64>(shared().kept) << " 0 " << static_cast<okl_u64>(whose_here()) << " " << last;
+    } else m << kRole << static_cast<okl_u64>(shared().kept) << " 1 " << static_cast<okl_u64>(whose_here()) << " " << static_cast<okl_u64>(own - at) << " " << static_cast<okl_u64>(f.program) << " "
       << static_cast<okl_u64>(f.reader >= 0 ? f.reader + 1 : 0) << " "
       << static_cast<okl_u64>((f.reader >= 0 ? f.reader_ready : f.program_ready) + 1) << " " << static_cast<okl_u64>(whole ? length(program) : 0) << " " << (whole ? program : "") << found;
     if (!m.ok) return -e_nametoolong;
@@ -317,6 +318,7 @@ void run(long* stack, const char* told) {
     };
     const int kept = static_cast<int>(number());
     number();                          // a program's file, and no image (image.cpp)
+    const okl_u32 whose = static_cast<okl_u32>(number());    // by which grant it is where it is
     const okl_uptr asked = number();    // what was asked for: the program, or what it reads, which is then the argument of this number
     const okl_long file = static_cast<okl_long>(number()), reader = static_cast<okl_long>(number()) - 1;
     const int made = static_cast<int>(number()) - 1;    // of what asks for the most: what lays the program out, or itself where nothing does
@@ -330,9 +332,11 @@ void run(long* stack, const char* told) {
     if (failed(b)) ends("was not told what is found", program);
     use(reinterpret_cast<book*>(b));
     if (shared().version != kVersion) ends("was not told what is found", program);
+    began_here(whose);
+    is_run();
     listen();
     if (!shared().held) {
-        if (const okl_long r = hold(kept); failed(r)) ends("cannot have names of its own here", program);
+        if (const okl_long r = hold(kept, shared().several != 0); failed(r)) ends("cannot have names of its own here", program);
         shared().held = 1;
     }
 
@@ -349,6 +353,9 @@ void run(long* stack, const char* told) {
         entry = loader.entry;
         base = loader.moved;
     }
+
+    // A program that puts instructions on its stack says so. One that says so and does not is started where the system refuses it that.
+    if (it.runs_its_stack) ask(nr_mprotect, static_cast<okl_long>(reinterpret_cast<okl_uptr>(stack) & ~(g_page - 1)), static_cast<okl_long>(g_page), prot_read | prot_write | prot_exec | 0x01000000 /* PROT_GROWSDOWN */);
 
     const char* const whole = asked == 0 ? program : reinterpret_cast<char**>(stack + 1)[asked];
     const char* last = whole;

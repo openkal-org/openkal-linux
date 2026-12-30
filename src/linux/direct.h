@@ -3,6 +3,7 @@
 // The signal costs some microseconds, most of it the kernel's. Where a program asks from the same place again, the instruction there is
 // replaced by a jump, and the call comes here as a function's does. The program's file is not changed: the page is this process's own.
 #pragma once
+#include "numbers.h"
 #include "program.h"
 
 namespace okl::lnx {
@@ -22,6 +23,23 @@ void again(okl_uptr after, okl_long n);
 
 okl_uptr page_size();    // load.cpp
 
+// Calls that carry a name, or a set of signals, only with something in this argument.
+struct where { okl_long call; unsigned argument; };
+inline constexpr where kWith[] = { { c_ppoll, 3 }, { c_epoll_pwait, 4 }, { c_epoll_pwait2, 4 }, { c_pselect6, 5 }, { c_sendto, 4 }, { c_recvfrom, 4 }, { c_accept, 1 }, { c_accept4, 1 } };
+
+inline constexpr int kDuplicates[] = { 0 /* F_DUPFD */, 1030 /* F_DUPFD_CLOEXEC */ };
+inline bool makes_a_descriptor(okl_long command) { return static_cast<int>(command) == kDuplicates[0] || static_cast<int>(command) == kDuplicates[1]; }
+
+// WHETHER THE PROGRAM HAS SAID WHAT IT DOES AT A SIGNAL that may come at any time: only then are they held while a call is answered. What
+// its own instructions raise does not come from an answer.
+void says_what_it_does(int signal, const k_sigaction& a);
+bool may_be_interrupted();
+
+// What an answer that came without a signal leaves for its end (caught.cpp), at the end of its stack.
+struct direct { interrupted by; ksigset mask; };
+inline constexpr okl_uptr kDirect = 4608;
+static_assert(sizeof(direct) <= kDirect);
+
 // WHAT A PLACE JUMPS TO, `kPart' bytes for each, and the jump. Only how far they are from each other counts, so the numbers may be from
 // anywhere. `after': where the program goes on.
 inline constexpr okl_uptr kPart = 64;
@@ -33,6 +51,12 @@ inline constexpr okl_uptr kFurthest = okl_uptr{120} << 20;
 void write_part(char* to, okl_uptr at, okl_uptr after, okl_long n);
 void write_jump(char* to, okl_uptr from, okl_uptr there);
 void seen_by_instructions(char* at, okl_uptr n);
+
+#if !defined(__x86_64__)
+// Whether the `svc' at `w' may lie elsewhere. The one by which a C library asks what a thread may be ended at (pthread_cancel) may not: who
+// ends it looks whether the thread stands there. It is told its number as the second argument, and is a function's last instruction but one.
+bool is_replaceable(const okl_u32* w, const okl_u32* from);
+#endif
 
 // Whether call `n' is one of those that are answered here, in some cases at least.
 bool answered_here(okl_ulong n);

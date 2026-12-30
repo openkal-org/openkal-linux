@@ -43,7 +43,7 @@ bool is_call(const unsigned char* s, const unsigned char* from, okl_long& n) {
 constexpr okl_uptr kStep = 4, kLong = 4;
 bool is_call(const unsigned char* s, const unsigned char* from, okl_long& n) {
     const auto* w = reinterpret_cast<const okl_u32*>(s);
-    if (*w != 0xd4000001u) return false;
+    if (*w != 0xd4000001u || !is_replaceable(w, reinterpret_cast<const okl_u32*>(from))) return false;
     n = -1;
     for (int back = 0; back < 8 && reinterpret_cast<const unsigned char*>(w) > from && n < 0; ++back)
         if (--w; (*w & 0x7fe0001fu) == 0x52800008u) n = (*w >> 5) & 0xffff;    // mov w8,#n
@@ -164,8 +164,25 @@ int is_ready(okl_long file, const kstat& st, bool laid_here) {
 // Where what a library's calls jump to lies in this program.
 struct laid_parts { okl_uptr at, bytes; };
 constexpr okl_uptr kLaid = 64;
-laid_parts g_laid[kLaid];
-okl_uptr   g_count = 0;
+laid_parts g_laid[kLaid];    // one that is not used has no bytes
+okl_uptr   g_count = 0;      // how many were ever used
+
+// Something else is mapped there now.
+void forget(okl_uptr from, okl_uptr bytes) {
+    const okl_uptr n = __atomic_load_n(&g_count, __ATOMIC_ACQUIRE);
+    for (okl_uptr k = 0; k < n && k < kLaid; ++k) if (g_laid[k].at < from + bytes && from < g_laid[k].at + g_laid[k].bytes) __atomic_store_n(&g_laid[k].bytes, 0, __ATOMIC_RELEASE);
+}
+bool remember(const laid_parts& parts) {
+    for (okl_uptr k = 0; k < kLaid; ++k) {
+        okl_uptr none = 0;
+        if (!__atomic_compare_exchange_n(&g_laid[k].bytes, &none, parts.bytes, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) continue;
+        __atomic_store_n(&g_laid[k].at, parts.at, __ATOMIC_RELEASE);
+        for (okl_uptr m = __atomic_load_n(&g_count, __ATOMIC_ACQUIRE); m <= k;)
+            if (__atomic_compare_exchange_n(&g_count, &m, k + 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
+        return true;
+    }
+    return false;
+}
 
 }  // namespace
 
@@ -174,6 +191,7 @@ const replaced& of_ready(int number) { return shared().files[number].is; }
 
 okl_long mapped(okl_long* x) {
     const okl_long r = ask(c_mmap, x[0], x[1], x[2], x[3], x[4], x[5]);
+    if (!failed(r)) forget(static_cast<okl_uptr>(r), static_cast<okl_uptr>(x[1]));
     const int file = static_cast<int>(x[4]);
     if (failed(r) || (x[2] & (prot_exec | prot_write)) != prot_exec || (x[3] & map_private) == 0 || (x[3] & map_anonymous) != 0 || file < 0) return r;
     kstat st{};
@@ -183,17 +201,9 @@ okl_long mapped(okl_long* x) {
     const replaced& it = of_ready(i);
     if (static_cast<okl_uptr>(x[5]) != it.from) return r;
     const laid_parts parts{ static_cast<okl_uptr>(r) + it.near, it.parts };
-    // Mapped once more in its place, with other permissions, it has what it jumps to already.
-    bool there = false;
-    for (okl_uptr k = 0; k < g_count && k < kLaid && !there; ++k) there = g_laid[k].at == parts.at && g_laid[k].bytes == parts.bytes;
-    if (!there) {
-        // The whole of its executable part, and room behind it, as the loader of a C library maps one whose first part that is.
-        if (static_cast<okl_uptr>(x[1]) < it.near + it.parts) return r;
-        const okl_uptr k = __atomic_fetch_add(&g_count, 1, __ATOMIC_ACQ_REL);
-        if (k >= kLaid) return r;
-        g_laid[k] = parts;
-        if (failed(kmmap(static_cast<okl_long>(parts.at), static_cast<okl_long>(parts.bytes), prot_read | prot_exec, map_private | map_fixed, shared().kept, it.at + static_cast<okl_long>(it.bytes)))) return r;
-    }
+    // The whole of its executable part, and room behind it, as the loader of a C library maps one whose first part that is.
+    if (static_cast<okl_uptr>(x[1]) < it.near + it.parts || !remember(parts)) return r;
+    if (failed(kmmap(static_cast<okl_long>(parts.at), static_cast<okl_long>(parts.bytes), prot_read | prot_exec, map_private | map_fixed, shared().kept, it.at + static_cast<okl_long>(it.bytes)))) return r;
     kmmap(r, static_cast<okl_long>(it.bytes), x[2], map_private | map_fixed, shared().kept, it.at);    // or it stays the file's
     return r;
 }
@@ -205,7 +215,7 @@ okl_long forbidden(okl_long* x) {
     const okl_uptr n = __atomic_load_n(&g_count, __ATOMIC_ACQUIRE);
     for (okl_uptr i = 0; i < n && i < kLaid; ++i) {
         const laid_parts& p = g_laid[i];
-        if (p.at < from || p.at + p.bytes > to) continue;
+        if (p.bytes == 0 || p.at < from || p.at + p.bytes > to) continue;
         if (p.at > from) if (const okl_long r = ask(c_mprotect, static_cast<okl_long>(from), static_cast<okl_long>(p.at - from), prot_none); failed(r)) return r;
         from = p.at + p.bytes;
     }

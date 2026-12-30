@@ -1535,7 +1535,7 @@ int kal_process_spawn(const kal_spawn* how,
     const int r = start_program(how, path, path_len, argv, argv_lens, argc, envp, envp_lens, envc, streams, out);
 #if defined(OKL_LINUX_PROGRAMS)
     // And where it is this one file that may be started and is refused.
-    if (r == kal_err_permission && as_the_caller) {
+    if (r == kal_err_permission && as_the_caller && !okl::view::held_by_names()) {
         const okl::directory b(how->base.h);
         const okl::terminated name(path, path_len);
         if (b >= 0 && name.ok && !okl::failed(okl::sys(okl::nr_faccessat, b, reinterpret_cast<okl_long>(name.buf), 1 /* X_OK */)))

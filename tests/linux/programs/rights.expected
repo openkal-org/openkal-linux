@@ -1,0 +1,46 @@
+/data:
+f
+in
+
+/data/in:
+of the data
+rights.sh: line 3: /data/f: Read-only file system
+rights.sh: line 3: /data/new: Read-only file system
+x
+/same
+/same
+rights.sh: line 4: beneath: Read-only file system
+/one
+by its name
+/same
+/one/deeper
+/same/deeper
+rights.sh: line 4: beneath: Read-only file system
+rights.sh: line 5: /proc/self/fd/5: Read-only file system
+written
+not to be written
+to be written
+ln: failed to create hard link '/proj/f' => '/data/f': Invalid cross-device link
+linked
+ln: failed to create hard link '/same/too': Read-only file system
+mkdir: cannot create directory ‘/same/deeper’: File exists
+mkdir: cannot create directory ‘/same/none’: Read-only file system
+rm: cannot remove '/proj': Device or resource busy
+rmdir: failed to remove '/proj': Device or resource busy
+mv: cannot move '/proj' to '/one/proj': Device or resource busy
+mv: cannot move '/one/deeper' to '/proj': Device or resource busy
+mv: cannot move '/data' to '/elsewhere': Device or resource busy
+/data
+/one/deeper
+/proj
+a file beneath a descriptor: Read-only file system
+a name taken away beneath it: Read-only file system
+a mode by a descriptor's name: Read-only file system
+/same
+/one
+a start within one
+/usr/bin/bash: line 1: /once/f: Read-only file system
+of the data
+in it
+/usr/bin/bash: line 1: /one/f: Read-only file system
+of the data

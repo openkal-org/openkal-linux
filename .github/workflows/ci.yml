@@ -707,7 +707,7 @@ jobs:
       - name: The compiler, bun and the specification
         run: |
           set -euo pipefail
-          sudo apt-get update -qq > /dev/null; sudo apt-get install -y -qq clang-18 lld-18 > /dev/null
+          sudo apt-get update -qq > /dev/null; sudo apt-get install -y -qq clang-18 lld-18 musl-tools > /dev/null
           curl -fsSL -o "$RUNNER_TEMP/bun.zip" "https://github.com/oven-sh/bun/releases/download/bun-v$BUN_VERSION/bun-linux-${{ matrix.bun }}.zip"
           mkdir "$RUNNER_TEMP/bun"; unzip -q -j "$RUNNER_TEMP/bun.zip" -d "$RUNNER_TEMP/bun"; echo "$RUNNER_TEMP/bun" >> "$GITHUB_PATH"
           git clone --quiet https://github.com/openkal-org/openkal.git .spec
@@ -718,7 +718,7 @@ jobs:
           # The user's service manager hands out the control groups that keep a unit's programs.
           sudo loginctl enable-linger "$(id -un)"; export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           for _ in $(seq 100); do [ ! -S "$XDG_RUNTIME_DIR/systemd/private" ] || break; sleep 0.1; done
-          NEED="bash python3 git node bun java unit" bash tests/linux/programs.sh "$RUNNER_TEMP/starter" none 10 12 14 15 16 17
+          NEED="bash python3 git node bun java go cc /usr/bin/gcc musl-gcc unit" bash tests/linux/programs.sh "$RUNNER_TEMP/starter" none 10 12 14 15 16 17
       - name: What it costs
         if: always()
         run: STRICT=1 bash tests/linux/cost.sh "$RUNNER_TEMP/starter"

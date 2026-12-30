@@ -13,4 +13,7 @@ inline okl_long kmmap(okl_long at, okl_long n, okl_long prot, okl_long flags, ok
     return ask(nr_mmap, at, n, prot, flags, fd, static_cast<okl_long>(offset));
 }
 
+// Whether something can be read at `p'. The kernel reads what is to be waited for before it looks at which descriptor.
+inline bool is_there(okl_uptr p) { return ask(nr_epoll_ctl, -1, 1 /* EPOLL_CTL_ADD */, -1, static_cast<okl_long>(p & ~okl_uptr{15})) != -e_fault; }
+
 }  // namespace okl::lnx

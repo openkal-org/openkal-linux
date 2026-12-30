@@ -59,6 +59,8 @@ okl_u32 available();
 #if defined(OKL_LINUX_PROGRAMS)
 // Whether this image has to start what the system lets nobody here start: a file that did not come with the system or the application.
 bool starts_what_the_system_refuses();
+// Whether this program is held by who judges programs by the names of their files: what it is refused then is refused on purpose.
+bool held_by_names();
 #endif
 // Whether this kernel has the union of two directories a directory kept apart is (apart.cpp).
 bool overlays();

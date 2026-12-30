@@ -571,7 +571,7 @@ static int refused_to_start(void* file) {
     for (;;) { }
 }
 // Who holds programs by the names of their files (AppArmor) refuses the one asked by because it has none, and that says nothing of others.
-static bool held_by_names() {
+bool held_by_names() {
     char label[256];
     const okl_long n = okl::read_text(okl::at_fdcwd, "/proc/self/attr/apparmor/current", label, sizeof label);
     // `unconfined', or a profile's name and how it holds: `busybox (unconfined)' holds nothing.
@@ -584,7 +584,9 @@ bool starts_what_the_system_refuses() {
     if (k == 0) {
         k = 2;
         if (chosen() == mapped && !held_by_names()) {
-            okl_long f = sys(okl::nr_memfd_create, as("no program"), 1 /* MFD_CLOEXEC */);
+            // Where files of memory are none that are executed unless it is said (vm.memfd_noexec), it is said.
+            okl_long f = sys(okl::nr_memfd_create, as("no program"), 1 | 0x10 /* MFD_CLOEXEC | MFD_EXEC */);
+            if (f == -okl::e_inval) f = sys(okl::nr_memfd_create, as("no program"), 1);
             if (!failed(f)) {
                 if (ended_with(&refused_to_start, &f) == 1) k = 1;
                 sys(okl::nr_close, f);

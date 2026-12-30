@@ -19,7 +19,8 @@ bool starts_with(const char* s, const char* with) {
     return *with == 0;
 }
 
-// The grants as they are found, one after the other: a name beneath an earlier one is looked for in what that one shows.
+// The grants as they are found, one after the other: a name beneath an earlier one is looked for in what that one shows, and one that is
+// given later lies over what was found there and beneath it.
 struct written {
     book&   b;
     okl_u32 at = sizeof(book);
@@ -32,13 +33,30 @@ struct written {
         at += n + 1;
         return where;
     }
-    // `name' in which nothing is a link; `source' outside.
-    void add(const char* name, const char* source, bool read_only) {
+    bool beneath(const char* s, okl_uptr n, const char* above, okl_uptr m) const {
+        for (okl_uptr i = 0; i < m; ++i) if (i >= n || s[i] != above[i]) return false;
+        return n == m || s[m] == '/';
+    }
+    // `name' in which nothing is a link; `source' outside. False: there is no more room.
+    bool add(const char* name, const char* source, bool read_only) {
+        okl_uptr n = length(name);
+        while (n != 0 && name[n - 1] == '/') --n;
+        okl_u32 left = 0;
+        for (okl_u32 i = 0; i < b.count; ++i) if (!beneath(b.text(b.all[i].name), b.all[i].n, name, n)) b.all[left++] = b.all[i];
+        b.count = left;
+        if (b.count == kGrants || at + 2 * kName > static_cast<okl_uptr>(kBookBytes)) return false;
         grant& g = b.all[b.count];
         g.name = text(name, g.n);
         g.source = text(source, g.m);
         g.read_only = read_only;
         ++b.count;
+        return true;
+    }
+    // Whether something is found by more than one of them, which `told' has to tell apart then.
+    bool several() const {
+        for (okl_u32 i = 0; i < b.count; ++i) for (okl_u32 k = 0; k < b.count; ++k)
+            if (i != k && beneath(b.text(b.all[i].source), b.all[i].m, b.text(b.all[k].source), b.all[k].m)) return true;
+        return false;
     }
 };
 }  // namespace
@@ -66,7 +84,9 @@ void begin(const view::order& o, char** argv, char** envp) {
     // THE CALLER MAY BE AN IMAGE IN SUCH A START ITSELF: what it finds is what its own start shows, and the filter it has holds for this one,
     // with the descriptors it knows.
     const book* const callers = g_image ? &shared() : nullptr;
+    // What the caller may only read is no more to be written by the name it gives it.
     const auto outside = [&](const char* name, place& p) -> const char* {
+        p.read_only = false;
         if (callers == nullptr) return name;
         must(find(at_fdcwd, name, last::followed, p));
         return p.at;
@@ -95,30 +115,53 @@ void begin(const view::order& o, char** argv, char** envp) {
     // caller's devices and what is told of programs.
     static constinit place p{};
     static char name[kName];
+    // `source' as the caller names it, and what the caller finds beneath that by other grants, as a mount brings along what lies on it.
+    const auto give = [&](const char* as_named, const char* source, bool read_only) {
+        static constinit place from{};
+        static char theirs_name[kName], whole[kName];
+        from.found = theirs_name;
+        const char* const is = outside(source, from);
+        if (!w.add(as_named, is, read_only || from.read_only)) stop(-e_opnotsupp);
+        if (callers == nullptr) return;
+        okl_uptr n = length(theirs_name);
+        while (n != 0 && theirs_name[n - 1] == '/') --n;
+        for (okl_u32 i = 0; i < callers->count; ++i) {
+            const grant& g = callers->all[i];
+            const char* const at = callers->text(g.name);
+            if (g.n <= n || !w.beneath(at, g.n, theirs_name, n)) continue;
+            text t(whole, sizeof whole);
+            t << (is_top(as_named) ? "" : as_named) << at + n;
+            if (!t.ok || !w.add(whole, callers->text(g.source), read_only || g.read_only != 0)) stop(-e_opnotsupp);
+        }
+    };
     kstat top{}, theirs{};
     const bool given = o.count != 0 && is_top(o.text(o.grants[0].name));
     must(kfstatat(at_fdcwd, outside("/", p), &theirs, 0));
     if (given) must(kfstat(o.grants[0].directory, &top));
     const bool own_top = given && !same(top, theirs), top_read_only = given && o.grants[0].read_only != 0;
     if (own_top) {
-        w.add("/", outside(o.text(o.grants[0].source), p), top_read_only);
-        w.add("/dev", outside("/dev", p), false);
-        w.add("/proc", outside("/proc", p), false);
+        give("/", o.text(o.grants[0].source), top_read_only);
+        give("/dev", "/dev", false);
+        give("/proc", "/proc", false);
         // Memory that is shared by a name is a file there. Where the system has no such place, as Android, it is the top's own.
         constexpr char shared_by_name[] = "/dev/shm";
         kstat any{};
         if (failed(kfstatat(at_fdcwd, outside(shared_by_name, p), &any, 0))) {
             text whole(name, sizeof name);
             whole << outside(o.text(o.grants[0].source), p) << shared_by_name;
-            if (whole.ok && !failed(kfstatat(at_fdcwd, name, &any, 0))) w.add(shared_by_name, name, top_read_only);
-        } else if (callers != nullptr) w.add(shared_by_name, p.at, false);    // the caller's may be such a one
+            if (whole.ok && !failed(kfstatat(at_fdcwd, name, &any, 0))) w.add(shared_by_name, name, top_read_only || p.read_only);
+        }
     } else if (callers != nullptr) {
-        for (okl_u32 i = 0; i < callers->count; ++i) w.add(callers->text(callers->all[i].name), callers->text(callers->all[i].source), callers->all[i].read_only != 0 || (i == 0 && top_read_only));
+        for (okl_u32 i = 0; i < callers->count; ++i) w.add(callers->text(callers->all[i].name), callers->text(callers->all[i].source), callers->all[i].read_only != 0 || (callers->all[i].n == 0 && top_read_only));
     } else {
         w.add("/", "/", top_read_only);
         // What the caller finds as `/etc' (fs.cpp, `KAL_ETC') its Linux programs find there too.
         for (char** e = envp; *e != nullptr; ++e)
-            if (starts_with(*e, "KAL_ETC=/")) { w.add("/etc", *e + 8, false); break; }
+            if (starts_with(*e, "KAL_ETC=/")) {
+                kstat any{};
+                if (!failed(kfstatat(at_fdcwd, *e + 8, &any, 0)) && (any.mode & 0170000) == 0040000) w.add("/etc", *e + 8, false);
+                break;
+            }
     }
 
     // The sources are the caller's names, and the names the program's: the one is asked of the caller's start, the other of this one.
@@ -136,9 +179,10 @@ void begin(const view::order& o, char** argv, char** envp) {
         kstat there{};
         if (failed(r)) stop(r);
         if (failed(kfstatat(at_fdcwd, p.at, &there, 0)) || (there.mode & 0170000) != 0040000) stop(-e_noent);
-        if (b.count == kGrants) stop(-e_opnotsupp);
-        w.add(name, source, g.read_only != 0);
         if (callers != nullptr) use(const_cast<book*>(callers));
+        static char given_name[kName];
+        copy(given_name, name, length(name) + 1);
+        give(given_name, o.text(g.source), g.read_only != 0);
     }
     static char program_outside[kName], work_outside[kName];
     if (const char* const q = outside(o.text(o.work_name), p); true) copy(work_outside, q, length(q) + 1);
@@ -147,6 +191,9 @@ void begin(const view::order& o, char** argv, char** envp) {
     else if (!failed(find(at_fdcwd, o.text(o.program_name), last::kept, p))) copy(program_outside, p.at, p.n + 1);
     use(&b);
     b.size = w.at;
+    b.several = w.several();
+    // A filter that holds already may follow less than this start needs: one more is laid over it.
+    if (b.several != 0 && callers != nullptr && callers->several == 0) b.held = 0;
     b.end = static_cast<okl_u64>(bytes);
 
     // THE PROGRAM IS THE ONE THE CALLER NAMES, whether or not a grant holds it: by the name it was asked for; or, where that goes through a
@@ -157,7 +204,7 @@ void begin(const view::order& o, char** argv, char** envp) {
         text(link, sizeof link) << "/proc/self/fd/" << static_cast<okl_u64>(o.program);
         const okl_long n = must(ask(nr_readlinkat, at_fdcwd, as(link), as(file), sizeof file - 1));
         file[n] = 0;
-        if (failed(told(file, program, sizeof program))) copy(program, link, length(link) + 1);
+        if (failed(told(file, program, sizeof program)) || !finds(program, o.program)) copy(program, link, length(link) + 1);
     }
     {
         static char work[kName];

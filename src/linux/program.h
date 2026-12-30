@@ -52,17 +52,23 @@ bool available();
 
 // What of the program the kernel has laid down where a signal brought its call here, and takes up again as the signal ends.
 struct stack { void* at; int flags; okl_uptr bytes; };    // stack_t
+//
+// WHAT MAY WAIT IS ASKED AFTER THE ANSWER, on the program's stack: a signal that ends the wait is handled there, as the program expects it,
+// and while something is answered on a stack of this image's every signal is held, where the program does something at one.
 struct interrupted {
-    ksigset* held;        // the signals it holds
-    stack*   signals;     // the stack it has for them
+    ksigset* held;        // the signals it holds; nullptr: none is held for this answer, for the program does nothing at one (direct.h)
+    stack*   signals;     // the stack it has for them; nullptr: the call came without a signal, and the kernel has it
     okl_uptr at;          // where its own stack is
+    okl_long waits = -1;  // the call that is still to be asked, whose result is the answer
+    okl_long x[6];
+    alignas(16) char room[kName + 128];    // for what it names
 };
-// Answers call `n' with its six arguments. nullptr: the call came without a signal, and the kernel has all that.
-okl_long answer(okl_long n, okl_long* x, const interrupted* by);
+// Answers call `n' with its six arguments. nullptr: an image of this one asks (image.cpp), of which nothing is held.
+okl_long answer(okl_long n, okl_long* x, interrupted* by);
 
-// The calls that come here from now on, in this program and all it starts: `kept' is not to be closed. Once for a
-// start; `listen' in each image.
-okl_long hold(int kept);
+// The calls that come here from now on, in this program and all it starts: `kept' is not to be closed; `several': something is found by
+// more than one grant, and so what a descriptor is made of is followed. Once for a start; `listen' in each image.
+okl_long hold(int kept, bool several);
 void     listen();
 // This image's memory for the answer that ends in another image is free again when that is there.
 void     leaves_for_good(bool does);

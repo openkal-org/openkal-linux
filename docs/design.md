@@ -73,8 +73,27 @@ have, and answers those of the program's calls that carry a name.
 | a place that asks again | is replaced by a jump: a copy of its page is changed, made executable and moved over the original |
 | a start | is this loader once more, by the descriptor of its own file |
 
-A place costs a program three signals at most. A file whose calls were met often, as a C library's, is replaced once for all
-the programs of a start, and costs those that come later none.
+A place costs a program three signals at most. Two kinds of files are replaced once for all the programs of a start, when they
+were met three times: what lays programs out, and a library that has room for the jumps behind its instructions, as files for
+aarch64 have. The others' places cost each program its three.
+
+**A grant has its rights by every name.** One directory may be given twice, the second time to be read alone, and the kernel tells
+where a program is and what a descriptor is of by the name outside. The loader keeps by which grant each was found, across a
+copy of a descriptor, a `fork` and the start of another program in the place of this one. As with mounts, a grant that is
+given later lies over an earlier one, a start within a start passes on no right its caller has not, the place of a grant is
+neither removed nor moved (`EBUSY`), and what may only be read has no second name elsewhere (`EXDEV`).
+`tests/linux/programs/rights.expected` is what real mounts answer.
+
+**What may wait is asked on the program's own stack**, after the loader has left its own: a signal's handler runs where the program
+expects it, as a collector of memory does that looks through the stacks of threads. Where the program handles a signal
+that may come at any time, all are held while the loader answers.
+
+| What is otherwise than on a kernel that gives namespaces | |
+|---|---|
+| a thread that is ended (`pthread_cancel`) while it opens a pipe, connects or sends to a name | ends, and its clean-ups are not run; at `read`, `accept` and the other waits they are |
+| `recvmsg` | says who sent a message by the socket's name outside; `recvfrom`, `accept`, `getsockname` and `getpeername` say it by the program's |
+| calls that came later: `openat2`, `open_tree`, `getxattrat`, `io_uring` | are answered as on a kernel without them |
+| `/proc/<process>/exe` of a program in another such start | leads nowhere |
 
 **No boundary is claimed.** A program shares its memory with what answers it. `KAL_PROCESS_PROP_GRANT_NAMES`,
 `KAL_PROCESS_PROP_GRANT_ROOT` and `KAL_PROCESS_PROP_STARTS_IMAGES` are stated, and `KAL_PROCESS_PROP_CONFINE_PROGRAMS` is
