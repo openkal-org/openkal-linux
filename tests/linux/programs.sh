@@ -91,7 +91,7 @@ if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" beside "* ]]; then
 fi
 # What the started image says of its unit reaches the caller, who holds and ends it.
 if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" unit "* ]]; then
-    timeout 60 "$starter" --keep "/kept=$top" -- "$(realpath "$(type -P sh)")" -c 'setsid sleep 50 & exec sleep 50' > "$top/unit.said" 2>&1 < /dev/null; ended=$?
+    timeout 60 "$starter" --keep "/var=$top" -- "$(realpath "$(type -P sh)")" -c 'setsid sleep 50 & exec sleep 50' > "$top/unit.said" 2>&1 < /dev/null; ended=$?
     if [ $ended = 0 ]; then passed unit
     elif [[ " ${NEED:-} " != *" unit "* ]] && grep -q "no unit is kept here" "$top/unit.said"; then echo "skip  unit: this system hands no control group to this user's programs"
     else failed "unit ($ended)" "$top/unit.said"; fi

@@ -757,6 +757,7 @@ jobs:
           target: google_apis
           arch: x86_64
           force-avd-creation: false
+          ram-size: 4096M
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: DENIED="$RUNNER_TEMP/denied" bash tests/android/run.sh "$RUNNER_TEMP/probe.apk" "$RUNNER_TEMP/day" | tee "$RUNNER_TEMP/said"; adb exec-out run-as org.openkal.probe cat files/work/differs; cat "$RUNNER_TEMP/denied"
