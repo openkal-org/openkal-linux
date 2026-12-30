@@ -212,6 +212,10 @@ def outside(starter, more):
             print("%s  held to %s: %d refused, %d done" % ("FAIL" if wrong else "ok  ", name, len(said["refused"]), len(said["done"]))); [print("        " + w) for w in wrong]
             if os.environ.get("ALL"): print(json.dumps(said, indent=1))
             fails += bool(wrong)
+        # What the kernel cannot hold is refused at the start.
+        os.makedirs(work + "/part", exist_ok=True)
+        r = subprocess.run([starter, *more, "--confined", "-C", work, *given, "/work=" + work, "/work/part=" + work + "/part:ro", "--", os.path.realpath("/bin/true")], capture_output=True, text=True)
+        print("%s  a part that is only read, within a directory that is written, is refused" % ("ok  " if r.returncode == 126 else "FAIL")); fails += r.returncode != 126
     finally:
         libc.shmctl(number, 0, None); subprocess.run(["rm", "-rf", top])
     raise SystemExit(1 if fails else 0)

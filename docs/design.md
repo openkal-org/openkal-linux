@@ -139,6 +139,7 @@ ports for all, so a port somebody else has is taken, and somebody else may reach
 | a local socket for messages (`SOCK_DGRAM` with a name) | the kernel could not say to whom it sends; `EACCES`, as `syslog` finds it |
 | messages over the internet in a network of its own | the same |
 | the list of all processes | it has everybody's; the program's own and its children's records are there |
+| a part that is only read, within a directory that is written | is refused: the kernel gives a file what any directory above it was given |
 | a boundary within a boundary | is refused; a start with names of its own is not |
 | the times and the size of a file outside, asked past the loader by a name that is guessed | are told; Landlock does not know of the question |
 

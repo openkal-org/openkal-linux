@@ -256,6 +256,15 @@ void begin(const view::order& o, char** argv, char** envp) {
     b.guarded = confined ? 2 : network ? 1 : callers != nullptr ? callers->guarded : 0;
     b.network = network ? 1 : callers != nullptr ? callers->network : 0;
 
+    // A part that is only read, where the directory it is a part of is written: Landlock gives a place what any rule above it gives.
+    if (confined) for (okl_u32 i = 0; i < b.count; ++i)
+        for (okl_u32 k = 0; k < b.count; ++k) {
+            const grant &part = b.all[i], &whole = b.all[k];
+            if (part.read_only == 0 || whole.read_only != 0 || part.m - whole.m != part.n - whole.n || part.m <= whole.m) continue;
+            const char *const at = b.text(part.source), *const as_named = b.text(part.name);
+            if (starts_with(at, b.text(whole.source)) && at[whole.m] == '/' && starts_with(as_named, b.text(whole.name)) && equal(at + whole.m, as_named + whole.n)) stop(-e_opnotsupp);
+        }
+
     // THE PROGRAM IS THE ONE THE CALLER NAMES, whether or not a grant holds it: by the name it was asked for; or, where that goes through a
     // link outside, by the one its file has; or by its descriptor.
     static char program[kName], file[kName];
