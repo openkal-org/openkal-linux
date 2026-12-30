@@ -64,6 +64,8 @@ bool starts_what_the_system_refuses();
 bool overlays();
 // Whether a program the administrator allowed makes the namespaces.
 bool by_helper();
+// Whether this image lays the started program out itself (linux/program.h).
+bool by_this_image();
 // Whether the kernel is of a version or later.
 bool kernel_from(int major, int minor);
 

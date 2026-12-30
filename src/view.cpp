@@ -626,6 +626,7 @@ bool kernel_from(int major, int minor) {
     return part[0] > major || (part[0] == major && part[1] >= minor);
 }
 bool by_helper() { return chosen() == helped; }
+bool by_this_image() { return chosen() == mapped; }
 
 okl_long map_ids(okl_long self, okl_long inside_user, okl_long user, okl_long inside_group, okl_long group) {
     char b[64];

@@ -1467,13 +1467,15 @@ static int start_program(const kal_spawn* how,
     const okl_long stack = okl::mmap( 0, static_cast<okl_long>(kStartStack),
                                     okl::prot_read | okl::prot_write,
                                     okl::map_private | okl::map_anonymous, -1, 0);
-    constexpr int shared_until_replaced = 0x100 /* CLONE_VM */ | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */;
+    // An image that lays the program out itself works out where its names lead on the way, in memory of its own: with this program's, a start
+    // left it the names of the program it had started, and two at once wrote over one another's.
+    const int until_replaced = (view.order != nullptr && okl::view::by_this_image() ? 0 : 0x100 /* CLONE_VM */) | 0x4000 /* CLONE_VFORK */ | 17 /* SIGCHLD */;
     char* const top = reinterpret_cast<char*>(stack) + kStartStack;
     okl::keeper keeper;   // of a program bound to this one's life (bound.h)
     const okl_long child = okl::failed(stack) ? stack
         : bind && !okl::in_the_first_context()
-            ? keeper.start(&start_image, top, shared_until_replaced, const_cast<start_plan*>(&plan))
-            : okl::clone_on_stack(&start_image, top, shared_until_replaced, const_cast<start_plan*>(&plan));
+            ? keeper.start(&start_image, top, until_replaced, const_cast<start_plan*>(&plan))
+            : okl::clone_on_stack(&start_image, top, until_replaced, const_cast<start_plan*>(&plan));
     okl::sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&caller_mask), 0,
              sizeof caller_mask);
     if (!okl::failed(stack)) okl::sys(okl::nr_munmap, stack, static_cast<okl_long>(kStartStack));

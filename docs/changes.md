@@ -44,6 +44,9 @@ release one, so a mask that was passed on was nobody's choice.
 Corrected: a unit listed one program too many for a moment, while a program in it found out how names are given
 to others. The trial is of a group of its own now.
 
+An image that finds names by its loader starts others in a copy of its memory. With the memory itself it was left the names of the
+program it had started last, and two starts at once wrote over one another's (4 % more for a start there; elsewhere nothing changes).
+
 ## What 0.28.13 mends
 
 Two operations that a program of 32 bits (`i686-linux`) was refused, and one of 64 bits had:
