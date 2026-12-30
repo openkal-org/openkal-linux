@@ -383,9 +383,9 @@ void judge(verdict& v, const notice& n) {
     const auto goes_on = [&] { v.error = 0, v.flags = kGoesOn; };
     if (n.call != c_kill) {
         // A thread, by its number; the two that say what kind it is of, of a process alone.
-        const bool with_kind = n.call == c_setpriority || n.call == c_ioprio_set;
+        const bool of_priority = n.call == c_setpriority || n.call == c_getpriority, with_kind = of_priority || n.call == c_ioprio_set || n.call == c_ioprio_get;
         const int its = whose(with_kind ? static_cast<int>(n.x[1]) : to);
-        if (with_kind && n.x[0] != (n.call == c_setpriority ? 0u : 1u)) v.error = -e_perm;
+        if (with_kind && n.x[0] != (of_priority ? 0u : 1u)) v.error = -e_perm;
         else if (its != 0 && (its == from || of_the_start(its))) goes_on();
         return;
     }

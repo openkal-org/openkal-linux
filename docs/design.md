@@ -143,7 +143,7 @@ ports for all, so a port somebody else has is taken, and somebody else may reach
 | a boundary within a boundary | is refused; a start with names of its own is not |
 | the times and the size of a file outside, asked past the loader by a name that is guessed | are told; Landlock does not know of the question |
 
-`tests/linux/programs/held.py` tries 62 ways out, each past the loader as well, once from a start that is held to nothing, where
+`tests/linux/programs/held.py` tries 65 ways out, each past the loader as well, once from a start that is held to nothing, where
 they succeed. To be held costs a start 0.1 ms and a build nothing that is measured.
 
 What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of

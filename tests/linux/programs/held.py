@@ -89,6 +89,8 @@ def inside():
     tries("signal it with a word", lambda: called(libc.sigqueue(pid, 0, None)), lambda: raw("rt_sigqueueinfo", pid, 0, struct.pack("<iii", 0, 0, -1) + b"\0" * 116) == 0)
     def by_descriptor(): fd = raw("pidfd_open", pid, 0); r = raw("pidfd_send_signal", fd, 0, 0, 0); os.close(fd); return r == 0
     tries("signal it by a descriptor", None, by_descriptor)
+    tries("know that it is there", lambda: os.close(os.pidfd_open(pid)) is None, lambda: raw("pidfd_open", pid, 0) >= 0)
+    tries("know its group", lambda: os.getpgid(pid) > 0, None)
     tries("have its data", None, lambda: raw("process_vm_readv", pid, struct.pack("<QQ", ctypes.addressof(ctypes.create_string_buffer(8)), 8), 1, struct.pack("<QQ", o["address"], 8), 1, 0) == 8)
     def holds(): raw("ptrace", 0x4206, pid, 0, 0); os.waitpid(pid, 0x40000002) if False else None; raw("ptrace", 0x4207, pid, 0, 0) if False else None; return True
     tries("hold it", None, holds)

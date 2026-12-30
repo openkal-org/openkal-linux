@@ -34,20 +34,20 @@ constexpr unsigned kHere = 0xc000003e;
 enum : unsigned { k_kill = 62, k_tkill = 200, k_tgkill = 234, k_queue = 129, k_tgqueue = 297, k_socket = 41, k_connect = 42, k_socketpair = 53,
     k_sendto = 44, k_sendmsg = 46, k_sendmmsg = 307, k_fcntl = 72, k_ioctl = 16, k_prlimit = 302, k_setpriority = 141, k_ioprio = 251,
     k_setparam = 142, k_setscheduler = 144, k_setaffinity = 203, k_shmget = 29, k_semget = 64, k_msgget = 68, k_add_key = 248, k_request_key = 249,
-    k_keyctl = 250, k_perf = 298, k_bpf = 321, k_setattr = 314, k_mq_open = 240, k_mq_unlink = 241, k_migrate = 256, k_move_pages = 279, k_kcmp = 312, k_madvise_of = 440,
+    k_keyctl = 250, k_perf = 298, k_bpf = 321, k_setattr = 314, k_getattr = 315, k_getpgid = 121, k_getsid = 124, k_getparam = 143, k_getscheduler = 145, k_getaffinity = 204, k_getpriority = 140, k_getioprio = 252, k_mq_open = 240, k_mq_unlink = 241, k_migrate = 256, k_move_pages = 279, k_kcmp = 312, k_madvise_of = 440,
     k_handle = 304 };
 #else
 constexpr unsigned kHere = 0xc00000b7;
 enum : unsigned { k_kill = 129, k_tkill = 130, k_tgkill = 131, k_queue = 138, k_tgqueue = 240, k_socket = 198, k_connect = 203, k_socketpair = 199,
     k_sendto = 206, k_sendmsg = 211, k_sendmmsg = 269, k_fcntl = 25, k_ioctl = 29, k_prlimit = 261, k_setpriority = 140, k_ioprio = 30,
     k_setparam = 118, k_setscheduler = 119, k_setaffinity = 122, k_shmget = 194, k_semget = 190, k_msgget = 186, k_add_key = 217, k_request_key = 218,
-    k_keyctl = 219, k_perf = 241, k_bpf = 280, k_setattr = 274, k_mq_open = 180, k_mq_unlink = 181, k_migrate = 238, k_move_pages = 239, k_kcmp = 272, k_madvise_of = 440,
+    k_keyctl = 219, k_perf = 241, k_bpf = 280, k_setattr = 274, k_getattr = 275, k_getpgid = 155, k_getsid = 156, k_getparam = 121, k_getscheduler = 120, k_getaffinity = 123, k_getpriority = 141, k_getioprio = 31, k_mq_open = 180, k_mq_unlink = 181, k_migrate = 238, k_move_pages = 239, k_kcmp = 272, k_madvise_of = 440,
     k_handle = 265 };
 #endif
-constexpr unsigned k_pidfd_signal = 424, k_ring = 425, k_ring_enter = 426, k_ring_register = 427;
+constexpr unsigned k_pidfd_open = 434, k_pidfd_signal = 424, k_ring = 425, k_ring_enter = 426, k_ring_register = 427;
 
 struct filter {
-    step at[320];
+    step at[512];
     int  n = 0;
     void add(unsigned short code, unsigned k, int yes = 0, int no = 0) { if (n == sizeof at / sizeof at[0]) __builtin_trap(); at[n++] = { code, static_cast<unsigned char>(yes), static_cast<unsigned char>(no), k }; }
     void ends(unsigned with) { add(kEnd, with); }
@@ -147,10 +147,12 @@ void compose(filter& f, bool network, bool all, bool judged) {
     f.add(kIs, 0x8902 /* SIOCSPGRP */, 0, 1);
     f.ends(f.refuse(e_perm));
     f.ends(kAllow);
-    // How another program runs is said by who began it: the guard is asked, for a thread is named by its number as well.
+    // Whether another program is there, how it runs, and saying how: of one of the start. The guard is asked, for a thread is named by
+    // its number as well as a program.
     const auto judges_another = [&](unsigned at, auto... calls) { (f.only_nothing(calls, at, kAsks), ...); };
-    judges_another(0, k_prlimit, k_setparam, k_setscheduler, k_setattr, k_setaffinity, k_migrate, k_move_pages);
-    judges_another(1, k_setpriority, k_ioprio);
+    judges_another(0, k_pidfd_open, k_prlimit, k_setparam, k_setscheduler, k_setattr, k_setaffinity, k_migrate, k_move_pages,
+                   k_getpgid, k_getsid, k_getparam, k_getscheduler, k_getattr, k_getaffinity);
+    judges_another(1, k_setpriority, k_ioprio, k_getpriority, k_getioprio);
     f.never(e_perm, k_kcmp, k_madvise_of, k_perf, k_bpf, k_handle);
     // What everybody's programs share by a number or a name that is no file's.
     f.never(e_nosys, k_shmget, k_semget, k_msgget, k_mq_open, k_mq_unlink, k_add_key, k_request_key, k_keyctl);
