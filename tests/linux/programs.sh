@@ -63,7 +63,7 @@ alike files   bash files.sh
 alike signals bash signals.sh
 alike scripts bash scripts.sh
 alike python  python3 python.py
-alike older   python3 older.py
+[ "$(uname -m)" != x86_64 ] || alike older python3 older.py    # calls that aarch64 never had
 alike kernel  python3 kernel.py
 alike asks:/usr/bin/gcc bash asks.sh
 alike musl:musl-gcc bash asks.sh musl
