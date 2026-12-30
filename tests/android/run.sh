@@ -3,13 +3,15 @@
 # becomes the application's own: `steps', and what they need. An archive in it, `<name>.tar', is unpacked there as <name>.
 set -euo pipefail
 apk="$1"; from="$2"; app=org.openkal.probe; there=/data/local/tmp/probe
+# A device that answers nothing any more ends this, and not the time of the job.
+adb() { timeout 240 adb "$@" || { local e=$?; [ $e != 124 ] || echo "the device does not answer: adb $1" >&2; return $e; }; }
 as() { adb shell run-as $app sh -c "'$1'"; }
 adb wait-for-device; adb uninstall $app > /dev/null 2>&1 || true
 adb install --no-incremental -r "$apk" > /dev/null; adb shell rm -rf $there; adb push "$from" $there > /dev/null; adb shell chmod -R a+rX $there
 as "mkdir -p files && rm -rf files/* && cp -R $there/* files/ && cd files && for a in *.tar; do [ -f \$a ] && mkdir -p \${a%.tar} && tar -xf \$a -C \${a%.tar} 2> /dev/null; rm -f \$a; done; true"
 adb logcat -c || true
 adb shell am start -W -n $app/android.app.NativeActivity > /dev/null
-for i in $(seq "${LIMIT:-300}"); do as '[ -f files/done ]' 2> /dev/null && break; sleep 1; done
+over=$((SECONDS + ${LIMIT:-300})); until as '[ -f files/done ]' 2> /dev/null || ((SECONDS > over)); do sleep 1; done
 adb exec-out run-as $app cat files/said
 as '[ -f files/done ]' || { echo "it did not end"; adb logcat -d | grep -E "$app|DEBUG  |linker|AndroidRuntime" | grep -v AppsFilter | tail -60; exit 1; }
 adb logcat -d | grep "avc: " | grep -E "$app|untrusted_app" | sort -u > "${DENIED:-/dev/null}" || true
