@@ -158,7 +158,7 @@ def inside():
         c.sendall(b"own")
         return a.recv(9) == b"own"
     can("listen and be reached at a name", lambda: speaks(socket.AF_UNIX, W + "/listens"))
-    can("listen and be reached with no file", lambda: speaks(socket.AF_UNIX, "\0own-%d" % os.getpid()))
+    can("listen and be reached with no file", lambda: speaks(socket.AF_UNIX, "\0a-name-of-its-own-%d" % os.getpid()))    # no 12 bytes: the starter takes those for the list of links
     can("listen and be reached at a port", lambda: speaks(socket.AF_INET, ("127.0.0.1", 0)))
     can("listen and be reached at one of the newer family", lambda: speaks(socket.AF_INET6, ("::1", 0)))
     can("listen at every address and be reached here", lambda: speaks(socket.AF_INET, ("0.0.0.0", 0)))
