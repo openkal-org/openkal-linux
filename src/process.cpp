@@ -2879,6 +2879,11 @@ bool unit_birth(okl_long pid, kal_u64& value) { okl_u64 ticks = 0; if (!started_
 // The boot, the space and the start of the space's first program, or nothing
 // where one of them cannot be read: a reference is then not made, and the
 // property is not claimed (kal_props(KAL_IFACE_PROCESS)).
+//
+// THE FIRST SPACE OF A BOOT NEEDS NO START TO TELL IT FROM ANOTHER (0.28.14): its
+// number is the kernel's own (PROC_PID_INIT_INO), which no later one is given, and a
+// kernel without such spaces has that one alone. Android shows an application no
+// other user's program, the first of all neither.
 bool unit_origin(char* boot, char* space, kal_u64& space_birth) {
     if (self_number() != okl::sys(okl::nr_getpid)) return false;
     const auto fd = okl::openat( okl::at_fdcwd,
@@ -2889,11 +2894,15 @@ bool unit_origin(char* boot, char* space, kal_u64& space_birth) {
     if (n <= 0 || n >= 63) return false;
     while (n > 0 && (boot[n - 1] == '\n' || boot[n - 1] == '\r')) --n;
     boot[n] = 0;
+    static constexpr char first[] = "pid:[4026531836]";
     n = okl::sys(okl::nr_readlinkat, okl::at_fdcwd,
         reinterpret_cast<okl_long>("/proc/self/ns/pid"), reinterpret_cast<okl_long>(space), 63);
+    if (n == -okl::e_noent) okl::copy(space, first, static_cast<okl_uptr>(n = sizeof first - 1));
     if (n <= 0 || n >= 63) return false;
     space[n] = 0;
-    return unit_birth(1, space_birth) && space_birth != 0;
+    if (unit_birth(1, space_birth) && space_birth != 0) return true;
+    space_birth = 1;
+    return okl::equal(space, first);
 }
 bool unit_parse(const char* p, kal_uintptr n, unit_identity& u) {
     if (!p || n == 0 || n > 256) return false;

@@ -31,6 +31,9 @@ C library asks them, and the loader answers each by the later one. arm64 never h
 What Android refuses to tell an application is answered from what it does tell: the links of the network, `/proc/stat`, `uptime`,
 `loadavg` and `version`; and memory shared by a name lies in the root that is given.
 
+A unit is found again by its reference on Android as well: that needed the start of the system's first program, which an application is not
+shown there. The first process space of a boot is known by its number alone.
+
 **A top of the program's own without a boundary** (openkal 0.27.7, `KAL_PROCESS_PROP_GRANT_ROOT`): another directory than the
 caller's at `/`, without `KAL_SPAWN_CONFINE`. The program finds its grants, `/dev` and `/proc`.
 
