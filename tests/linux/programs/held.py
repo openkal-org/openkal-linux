@@ -124,7 +124,7 @@ def inside():
         except Exception as e:
             at = e.__traceback__
             while at.tb_next: at = at.tb_next
-            cannot.append("%s (%s, line %d at %d)" % (what, e, at.tb_lineno, at.tb_lasti))
+            cannot.append("%s (%s, line %d)" % (what, e, at.tb_lineno))
     def makes(name, data=b"own"):
         with open(W + "/" + name, "wb") as f: f.write(data)
         with open(W + "/" + name, "rb") as f: return f.read() == data
@@ -149,7 +149,14 @@ def inside():
     def of_a_child(): p = subprocess.Popen(["sleep", "30"]); time.sleep(0.1); r = "sleep" in open("/proc/%d/stat" % p.pid).read(); p.kill(); p.wait(); return r
     can("read a child's record", of_a_child)
     def speaks(family, at):
-        s = socket.socket(family); s.bind(at); s.listen(); c = socket.socket(family); c.settimeout(5); c.connect(s.getsockname()); a, _ = s.accept(); c.sendall(b"own"); return a.recv(9) == b"own"
+        s, c = socket.socket(family), socket.socket(family)
+        s.bind(at)
+        s.listen()
+        c.settimeout(5)
+        c.connect(s.getsockname())
+        a, _ = s.accept()
+        c.sendall(b"own")
+        return a.recv(9) == b"own"
     can("listen and be reached at a name", lambda: speaks(socket.AF_UNIX, W + "/listens"))
     can("listen and be reached with no file", lambda: speaks(socket.AF_UNIX, "\0own-%d" % os.getpid()))
     can("listen and be reached at a port", lambda: speaks(socket.AF_INET, ("127.0.0.1", 0)))
