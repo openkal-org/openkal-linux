@@ -2,6 +2,7 @@
 //
 //     starter [--android <release>] [--confined] [--network] [<name>=<directory>[:ro]]... -- <program> <arguments>...
 //     starter --beside <program>     the program, with the caller's names, while other contexts are begun
+//     starter [--android <release>] --itself <program> <arguments>...    the program under that filter, begun by the kernel
 //     starter --keep [<name>=<directory>]... -- <program> <arguments>...
 //                                    in a unit that keeps its programs, which is ended when two are in it
 //
@@ -167,6 +168,10 @@ extern "C" int main(int argc, char** argv, char** envp) {
         for (const char* s = argv[i + 1]; *s; ++s) release = release * 10 + (*s - '0');
         hold_to(release);
         i += 2;
+    }
+    if (i + 1 < argc && okl::equal(argv[i], "--itself")) {
+        const okl_long r = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(argv[i + 1]), reinterpret_cast<okl_long>(argv + i + 1), reinterpret_cast<okl_long>(envp));
+        ends("the program was not begun", r);
     }
     kal_dir root{};
     bool found = false;
