@@ -119,7 +119,10 @@ def inside():
     def can(what, how):
         try:
             if how() is False: cannot.append(what)
-        except Exception as e: cannot.append("%s (%s)" % (what, e))
+        except Exception as e:
+            at = e.__traceback__
+            while at.tb_next: at = at.tb_next
+            cannot.append("%s (%s, line %d at %d)" % (what, e, at.tb_lineno, at.tb_lasti))
     def makes(name, data=b"own"):
         with open(W + "/" + name, "wb") as f: f.write(data)
         with open(W + "/" + name, "rb") as f: return f.read() == data
@@ -192,7 +195,15 @@ def outside(starter, more):
             time.sleep(0.2)
             told = dict(files=far, work=work, kept=kept, pid=victim, address=ctypes.addressof(data), nameless=nameless, port=listens[2].getsockname()[1], key=key, network="--network" in how)
             given = [d + "=" + d + ":ro" for d in ("/usr", "/etc", "/lib", "/lib64", "/bin", "/sbin", "/opt") if os.path.isdir(d)]
-            top_given = [] if how else ["/=/"]
+            top_given = []
+            if not how:    # everything of this computer, at its name, and a directory for what is given
+                here = top + "/root"; os.makedirs(here, exist_ok=True); top_given = ["/=" + here]; given = []
+                for d in ["work", "kept"] + os.listdir("/"):
+                    if os.path.lexists(here + "/" + d): continue
+                    if os.path.islink("/" + d): os.symlink(os.readlink("/" + d), here + "/" + d)
+                    elif d in ("work", "kept") or (os.path.isdir("/" + d) and os.access("/" + d, os.X_OK)):
+                        os.mkdir(here + "/" + d)
+                        if d not in ("work", "kept"): given.append("/%s=/%s" % (d, d))
             r = subprocess.run([starter, *more, *how, "-C", work, *top_given, *given, "/work=" + work, "/kept=" + kept + ":ro", "--", os.path.realpath(sys.executable), "/work/held.py", "inside"],
                                env=dict(os.environ, TMPDIR=top + "/tmp", W="/work", HOME="/work", OUTSIDE=json.dumps(told)), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
             os.kill(victim, 9); os.waitpid(victim, 0)
