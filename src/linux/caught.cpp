@@ -52,8 +52,10 @@ constexpr okl_long kAlways[] = {
     c_utime, c_utimes, c_futimesat, c_mknod,
 #endif
 };
-// Of the two descriptors that are kept.
-constexpr where kKept[] = { { c_close, 0 }, { c_dup3, 1 },
+// Where the kernel holds the program (held.h), what the guard is asked.
+constexpr okl_long kGuarded[] = { c_listen, c_socketpair };
+// Of the descriptors that are kept.
+constexpr where kKeeps[] = { { c_close, 0 }, { c_dup3, 1 },
 #if defined(__x86_64__)
     { c_dup2, 1 },
 #endif
@@ -67,13 +69,15 @@ struct filter {
 // A number, and what is looked at then: where the call was made, or first an argument (`tests').
 struct listed { unsigned call; int test; };
 constexpr int kNone = -1, kFew = 10;
-constexpr int kTests = sizeof kKept / sizeof kKept[0] + sizeof kWith / sizeof kWith[0] + 3;
-constexpr int kListed = sizeof kAlways / sizeof kAlways[0] + 1 + kTests;
+constexpr int kTests = sizeof kKeeps / sizeof kKeeps[0] + sizeof kWith / sizeof kWith[0] + 3;
+constexpr int kListed = sizeof kAlways / sizeof kAlways[0] + sizeof kGuarded / sizeof kGuarded[0] + 1 + kTests;
 static_assert(3 + kListed + 2 * kListed / kFew + 5 * kTests + 9 < 256);    // a step is no further away than it can be said
 
 // EVERY CALL OF THE PROGRAM'S PAYS FOR THIS, and every one of this image's: the number is looked for by halves, and among a few one by one.
 // Behind that are the tests, and then three answers: allowed; whether it was made here, and then allowed or not.
-int compose(filter& f, int kept, bool several) {
+int compose(filter& f, const book& b) {
+    const int kept = b.kept;
+    const bool several = b.several != 0;
     const auto from = reinterpret_cast<okl_uptr>(__executable_start), to = reinterpret_cast<okl_uptr>(etext);
     const auto argument = [](unsigned i, bool high) { return kArgument + 8 * i + (high ? 4u : 0u); };
     listed all[kListed];
@@ -85,7 +89,8 @@ int compose(filter& f, int kept, bool several) {
     };
     int test = 0;
     for (const okl_long c : kAlways) put(c, kNone);
-    for (const auto& w : kKept) put(w.call, several && w.call != c_close ? kNone : test), ++test;
+    if (b.guarded != 0) for (const okl_long c : kGuarded) put(c, kNone);
+    for (const auto& w : kKeeps) put(w.call, several && w.call != c_close ? kNone : test), ++test;
     for (const auto& w : kWith) put(w.call, test++);
     put(c_close_range, test++);
     if (several) put(c_dup, kNone), put(c_fcntl, test);
@@ -111,11 +116,11 @@ int compose(filter& f, int kept, bool several) {
         };
         look(look, 0, count);
         test = 0;
-        for (const auto& w : kKept) {
+        for (const auto& w : kKeeps) {
             tests[test++] = f.n;
             f.add(kLoad, argument(w.argument, false));
-            f.add(kIs, static_cast<unsigned>(kept), over(asked), 0);
-            f.add(kIs, static_cast<unsigned>(kept) + 1, over(asked), over(allowed));
+            f.add(kFrom, static_cast<unsigned>(kept) + okl::lnx::kKept, over(allowed), 0);
+            f.add(kFrom, static_cast<unsigned>(kept), over(asked), over(allowed));
         }
         for (const auto& w : kWith) {
             tests[test++] = f.n;
@@ -127,7 +132,7 @@ int compose(filter& f, int kept, bool several) {
         // A range of descriptors that has one of the kept in it.
         tests[test++] = f.n;
         f.add(kLoad, argument(0, false));
-        f.add(kFrom, static_cast<unsigned>(kept) + 2, over(allowed), 0);
+        f.add(kFrom, static_cast<unsigned>(kept) + okl::lnx::kKept, over(allowed), 0);
         f.add(kLoad, argument(1, false));
         f.add(kFrom, static_cast<unsigned>(kept), over(asked), over(allowed));
         tests[test++] = f.n;
@@ -318,9 +323,9 @@ __asm__(
 ".size okl_lnx_enter,.-okl_lnx_enter\n");
 #endif
 
-okl_long hold(int kept, bool several) {
+okl_long hold(const book& b) {
     filter f;
-    struct { unsigned short n; const step* at; } program{ static_cast<unsigned short>(compose(f, kept, several)), f.at };
+    struct { unsigned short n; const step* at; } program{ static_cast<unsigned short>(compose(f, b)), f.at };
     if (const okl_long r = ask(nr_prctl, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0, 0, 0); failed(r)) return r;
     return ask(nr_prctl, 22 /* PR_SET_SECCOMP */, 2 /* MODE_FILTER */, reinterpret_cast<okl_long>(&program), 0, 0);
 }

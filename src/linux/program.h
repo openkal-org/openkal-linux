@@ -11,9 +11,10 @@
 //   load.cpp    a program is started by another one, and laid out in this image
 //   begin.cpp   the first program of a start
 //   image.cpp   an image in such a start, which this image runs itself
+//   held.cpp    where a program is to be held to what it finds, what the kernel is asked for; and guard.cpp, who does the rest
 //
 // IT IS NO BOUNDARY. The program shares its memory with this and could jump into it. A start therefore claims that
-// names are found, and does not claim that nothing else is.
+// names are found, and does not claim that nothing else is, but where it was asked to and the kernel holds the program (held.h).
 //
 // THIS IMAGE LIES AT A PLACE OF ITS OWN (`kPlace'), by which the filter knows its calls: whoever is linked with it is laid there
 // (`--image-base'), and has this elsewhere not (`available'). No program is there by itself, and the compilers' checkers (address,
@@ -68,7 +69,7 @@ okl_long answer(okl_long n, okl_long* x, interrupted* by);
 
 // The calls that come here from now on, in this program and all it starts: `kept' is not to be closed; `several': something is found by
 // more than one grant, and so what a descriptor is made of is followed. Once for a start; `listen' in each image.
-okl_long hold(int kept, bool several);
+okl_long hold(const book& b);
 void     listen();
 // This image's memory for the answer that ends in another image is free again when that is there.
 void     leaves_for_good(bool does);

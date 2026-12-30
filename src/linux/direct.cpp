@@ -298,7 +298,7 @@ small at_once(okl_long n, const okl_long* x, okl_uptr stack, okl_long& r) {
         if (from >= stack && last / 4096 == stack / 4096) return true;
         return is_there(from) && (from / 4096 == last / 4096 || is_there(last));
     };
-    const auto is_kept = [&](okl_long fd) { return static_cast<int>(fd) == shared().kept || static_cast<int>(fd) == shared().kept + 1; };
+    const auto is_kept = [&](okl_long fd) { return static_cast<int>(fd) >= shared().kept && static_cast<int>(fd) < shared().kept + kKept; };
     switch (n) {
         case c_close: return is_kept(x[0]) ? no : as_asked;
         case c_dup3:  return is_kept(x[1]) || shared().several != 0 ? no : as_asked;

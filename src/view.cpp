@@ -29,6 +29,7 @@
 #include "refused.h"
 #include "unit.h"
 #if defined(OKL_LINUX_PROGRAMS)
+#include "linux/held.h"
 #include "linux/program.h"
 #endif
 #include <openkal/process.h>
@@ -555,7 +556,10 @@ okl_long copy_of(const char* name, okl_long flags) {
 
 okl_u32 available() {
     const way w = chosen();
-    if (w == mapped) return names | images;    // the loader of the programs is this image, which runs an image as well (linux/load.cpp)
+#if defined(OKL_LINUX_PROGRAMS)
+    // The loader of the programs is this image, which runs an image as well (linux/load.cpp); what holds them is the kernel (linux/held.h).
+    if (w == mapped) return names | images | (lnx::may_hold() ? confine | network : 0u);
+#endif
     if (w != own_way && w != helped) return 0;
     // From Linux 6.7 a list of program formats is a user namespace's own.
     return names | confine | network | (kernel_from(6, 7) ? images : 0u);

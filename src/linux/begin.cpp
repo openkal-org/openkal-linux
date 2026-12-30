@@ -4,6 +4,7 @@
 #if defined(OKL_LINUX_PROGRAMS)
 #include "program.h"
 #include "../view.h"
+#include "held.h"
 
 extern "C" [[gnu::visibility("hidden")]] const unsigned char __executable_start[];
 
@@ -59,6 +60,38 @@ struct written {
         return false;
     }
 };
+// An empty directory, with one for each part of the grants' names. Where temporary files go.
+okl_long make_top(const view::order& o, char* const* envp, char* into, okl_uptr room) {
+    const char* in = "/tmp";
+    for (char* const* e = envp; *e != nullptr; ++e) if (starts_with(*e, "TMPDIR=/")) in = *e + 7;
+    okl_long r = -e_noent;
+    for (int attempt = 0; attempt < 16; ++attempt) {
+        okl_u64 any = 0;
+        ask(nr_getrandom, as(&any), sizeof any, 0);
+        text t(into, room);
+        t << in << "/.openkal-" << any % 1000000000000ull;
+        if (!t.ok) return -e_nametoolong;
+        r = ask(nr_mkdirat, at_fdcwd, as(into), 0700);
+        if (r != -e_exist) break;
+    }
+    if (failed(r)) return r;
+    static char whole[kName];
+    const auto make = [&](const char* name) {
+        text t(whole, sizeof whole);
+        t << into;
+        for (const char* s = name; t.ok && *s != 0;) {
+            const char* end = s + 1;
+            while (*end != 0 && *end != '/') ++end;
+            t.bytes(s, static_cast<okl_uptr>(end - s));
+            ask(nr_mkdirat, at_fdcwd, as(whole), 0755);
+            s = end;
+        }
+    };
+    for (okl_u32 i = 0; i < o.count; ++i) if (!is_top(o.text(o.grants[i].name))) make(o.text(o.grants[i].name));
+    make("/dev");
+    make("/proc");
+    return 0;
+}
 }  // namespace
 
 bool available() {
@@ -74,7 +107,9 @@ bool available() {
 }
 
 void begin(const view::order& o, char** argv, char** envp) {
+    static char made_top[256];    // until the guard has it (held.h)
     const auto stop = [&](okl_long why) {
+        if (made_top[0] != 0) take_away_top(made_top);
         ask(nr_write, o.report, as(&why), sizeof why);
         ask(nr_exit_group, 127);
         for (;;) { }
@@ -138,8 +173,28 @@ void begin(const view::order& o, char** argv, char** envp) {
     const bool given = o.count != 0 && is_top(o.text(o.grants[0].name));
     must(kfstatat(at_fdcwd, outside("/", p), &theirs, 0));
     if (given) must(kfstat(o.grants[0].directory, &top));
-    const bool own_top = given && !same(top, theirs), top_read_only = given && o.grants[0].read_only != 0;
-    if (own_top) {
+    // HELD TO WHAT IT FINDS (held.h). A start within one that is held would need a guard that is held itself.
+    const bool confined = (o.flags & view::confine) != 0, network = (o.flags & view::network) != 0;
+    if ((confined || network) && callers != nullptr && callers->guarded != 0) stop(-e_opnotsupp);
+    const bool own_top = given && (confined || !same(top, theirs)), top_read_only = given && o.grants[0].read_only != 0;
+    if (confined) {
+        // With no directory at the top it is an empty one, in which there is a directory at the name of each grant, as with a mount.
+        if (given) give("/", o.text(o.grants[0].source), top_read_only);
+        else {
+            must(make_top(o, envp, made_top, sizeof made_top));
+            give("/", made_top, true);
+        }
+        // Of the caller's devices those that are nobody's; a terminal's other end is had from the end that was made (guard.cpp).
+        bool has[2] = {};
+        for (okl_u32 i = 0; i < o.count; ++i) has[0] = has[0] || equal(o.text(o.grants[i].name), "/dev"), has[1] = has[1] || equal(o.text(o.grants[i].name), "/proc");
+        static constexpr const char* anybodys[] = { "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx" };
+        if (!has[0]) for (const char* device : anybodys) {
+            kstat any{};
+            if (!failed(kfstatat(at_fdcwd, outside(device, p), &any, 0))) give(device, device, false);
+        }
+        if (!has[0]) give("/dev/pts", "/dev/pts", false);
+        if (!has[1]) give("/proc", "/proc", false);
+    } else if (own_top) {
         give("/", o.text(o.grants[0].source), top_read_only);
         give("/dev", "/dev", false);
         give("/proc", "/proc", false);
@@ -198,6 +253,8 @@ void begin(const view::order& o, char** argv, char** envp) {
     // A filter that holds already may follow less than this start needs: one more is laid over it.
     if (b.several != 0 && callers != nullptr && callers->several == 0) b.held = 0;
     b.end = static_cast<okl_u64>(bytes);
+    b.guarded = confined ? 2 : network ? 1 : callers != nullptr ? callers->guarded : 0;
+    b.network = network ? 1 : callers != nullptr ? callers->network : 0;
 
     // THE PROGRAM IS THE ONE THE CALLER NAMES, whether or not a grant holds it: by the name it was asked for; or, where that goes through a
     // link outside, by the one its file has; or by its descriptor.
@@ -216,6 +273,11 @@ void begin(const view::order& o, char** argv, char** envp) {
     must(ask(nr_fchdir, o.work));
     must(view::settle(o.flags, o.report, 0, o.mask & ~(okl_u64{1} << 30)));    // SIGSYS is held by no program of the start
     view::stamp(envp);
+    if (confined || network) {
+        must(begin_guard(b, made_top[0] != 0 ? made_top : nullptr));
+        made_top[0] = 0;
+        must(hold_to_grants(b));
+    }
     stop(start(program, argv, envp));
     for (;;) { }
 }

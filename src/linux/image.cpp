@@ -35,7 +35,7 @@ bool runs_image(long* stack, const char* told) {
     g_image = true;
     ask(nr_prctl, 15 /* PR_SET_NAME */, reinterpret_cast<okl_long>(told), 0, 0, 0);
     if (!shared().held) {
-        if (const okl_long r = hold(kept, shared().several != 0); failed(r)) { ask(nr_exit_group, 127); for (;;) { } }
+        if (const okl_long r = hold(shared()); failed(r)) { ask(nr_exit_group, 127); for (;;) { } }
         shared().held = 1;
     }
     out_of_the_environment(stack);

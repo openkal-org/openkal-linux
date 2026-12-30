@@ -1,0 +1,218 @@
+// What the kernel is asked to hold a program to (held.h).
+#include "../sys.h"
+#if defined(OKL_LINUX_PROGRAMS)
+#include "held.h"
+#include "names.h"
+#include "numbers.h"
+
+namespace okl::lnx {
+namespace {
+
+template <class T> okl_long as(T* p) { return reinterpret_cast<okl_long>(p); }
+
+constexpr int kLeast = 3;
+int landlock() {
+    static int known = -1;
+    int v = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
+    if (v < 0) {
+        const okl_long r = ask(nr_landlock_create_ruleset, 0, 0, 1 /* VERSION */);
+        v = failed(r) ? 0 : static_cast<int>(r);
+        __atomic_store_n(&known, v, __ATOMIC_RELEASE);
+    }
+    return v;
+}
+
+// --- the filter ----------------------------------------------------------------------------
+
+struct step { unsigned short code; unsigned char yes, no; unsigned k; };
+constexpr unsigned short kLoad = 0x20, kIs = 0x15, kMask = 0x54, kEnd = 0x06;
+[[maybe_unused]] constexpr unsigned short kFrom = 0x35;
+constexpr unsigned kAllow = 0x7fff0000, kSays = 0x00050000, kAsks = 0x7fc00000 /* USER_NOTIF */;
+constexpr unsigned argument(unsigned i, bool high = false) { return 16 + 8 * i + (high ? 4u : 0u); }
+#if defined(__x86_64__)
+constexpr unsigned kHere = 0xc000003e;
+enum : unsigned { k_kill = 62, k_tkill = 200, k_tgkill = 234, k_queue = 129, k_tgqueue = 297, k_socket = 41, k_connect = 42, k_socketpair = 53,
+    k_sendto = 44, k_sendmsg = 46, k_sendmmsg = 307, k_fcntl = 72, k_ioctl = 16, k_prlimit = 302, k_setpriority = 141, k_ioprio = 251,
+    k_setparam = 142, k_setscheduler = 144, k_setaffinity = 203, k_shmget = 29, k_semget = 64, k_msgget = 68, k_add_key = 248, k_request_key = 249,
+    k_keyctl = 250, k_perf = 298, k_bpf = 321, k_setattr = 314, k_mq_open = 240, k_mq_unlink = 241, k_migrate = 256, k_move_pages = 279, k_kcmp = 312, k_madvise_of = 440,
+    k_handle = 304 };
+#else
+constexpr unsigned kHere = 0xc00000b7;
+enum : unsigned { k_kill = 129, k_tkill = 130, k_tgkill = 131, k_queue = 138, k_tgqueue = 240, k_socket = 198, k_connect = 203, k_socketpair = 199,
+    k_sendto = 206, k_sendmsg = 211, k_sendmmsg = 269, k_fcntl = 25, k_ioctl = 29, k_prlimit = 261, k_setpriority = 140, k_ioprio = 30,
+    k_setparam = 118, k_setscheduler = 119, k_setaffinity = 122, k_shmget = 194, k_semget = 190, k_msgget = 186, k_add_key = 217, k_request_key = 218,
+    k_keyctl = 219, k_perf = 241, k_bpf = 280, k_setattr = 274, k_mq_open = 180, k_mq_unlink = 181, k_migrate = 238, k_move_pages = 239, k_kcmp = 272, k_madvise_of = 440,
+    k_handle = 265 };
+#endif
+constexpr unsigned k_pidfd_signal = 424, k_ring = 425, k_ring_enter = 426, k_ring_register = 427;
+
+struct filter {
+    step at[320];
+    int  n = 0;
+    void add(unsigned short code, unsigned k, int yes = 0, int no = 0) { if (n == sizeof at / sizeof at[0]) __builtin_trap(); at[n++] = { code, static_cast<unsigned char>(yes), static_cast<unsigned char>(no), k }; }
+    void ends(unsigned with) { add(kEnd, with); }
+    static constexpr unsigned refuse(int why) { return kSays | static_cast<unsigned>(why); }
+    // Whatever it is asked with.
+    void never(int why, auto... calls) { ((add(kIs, static_cast<unsigned>(calls), 0, 1), ends(refuse(why))), ...); }
+    void asks(auto... calls) { ((add(kIs, static_cast<unsigned>(calls), 0, 1), ends(kAsks)), ...); }
+    // Where argument `i' is another than 0: a process that is not this one, or a name. Behind it the number is loaded again.
+    void only_nothing(unsigned call, unsigned i, unsigned otherwise, bool wide = false) {
+        add(kIs, call, 0, wide ? 7 : 4);
+        add(kLoad, argument(i));
+        if (!wide) { add(kIs, 0, 1, 0); ends(otherwise); ends(kAllow); return; }
+        add(kIs, 0, 0, 2);
+        add(kLoad, argument(i, true));
+        add(kIs, 0, 1, 0);
+        ends(otherwise);
+        ends(kAllow);
+        // Never come to: it keeps the two kinds alike in how a caller steps over them.
+        ends(kAllow);
+    }
+    // Where argument `i' has any of these bits.
+    void without(unsigned call, unsigned i, unsigned bits, int why) {
+        add(kIs, call, 0, 5);
+        add(kLoad, argument(i));
+        add(kMask, bits);
+        add(kIs, 0, 1, 0);
+        ends(refuse(why));
+        ends(kAllow);
+    }
+    // Where argument `i' is one of two.
+    void neither(unsigned call, unsigned i, unsigned a, unsigned b, int why) {
+        add(kIs, call, 0, 5);
+        add(kLoad, argument(i));
+        add(kIs, a, 1, 0);
+        add(kIs, b, 0, 1);
+        ends(refuse(why));
+        ends(kAllow);
+    }
+};
+
+// `all': the program is held to what it finds; otherwise to a network alone, and does the rest as its caller does. `judged': whom it
+// signals the guard is asked about.
+void compose(filter& f, bool network, bool all, bool judged) {
+    f.add(kLoad, 4);
+    f.add(kIs, kHere, 1, 0);
+    f.ends(f.refuse(e_nosys));                 // a program of another architecture, or by its gate
+    f.add(kLoad, 0);
+#if defined(__x86_64__)
+    f.add(kFrom, 0x40000000, 0, 1);            // x32's numbers
+    f.ends(f.refuse(e_nosys));
+#endif
+    // Whom a program reaches: the guard connects, and what sends beside a connection does not.
+    f.never(e_perm, k_connect);
+    f.without(k_sendto, 3, 0x20000000 /* MSG_FASTOPEN */, e_opnotsupp);
+    f.without(k_sendmsg, 2, 0x20000000, e_opnotsupp);
+    f.without(k_sendmmsg, 3, 0x20000000, e_opnotsupp);
+    // A pair of sockets that keep messages apart could send to any name: it is made of the kind that is connected (calls.cpp).
+    f.add(kIs, k_socketpair, 0, 5);
+    f.add(kLoad, argument(1));
+    f.add(kMask, 0xf);
+    f.add(kIs, 2 /* SOCK_DGRAM */, 0, 1);
+    f.ends(f.refuse(e_opnotsupp));
+    f.ends(kAllow);
+    // Sockets: local ones that are connected; the internet's, without messages where the network is the start's own; of the kernel's own
+    // the first, which tells of the network's links.
+    f.add(kIs, k_socket, 0, 16);
+    f.add(kLoad, argument(0));
+    f.add(kIs, 1 /* AF_UNIX */, 5, 0);
+    f.add(kIs, 2 /* AF_INET */, network ? 4 : 11, 0);
+    f.add(kIs, 10 /* AF_INET6 */, network ? 3 : 10, 0);
+    f.add(kIs, 16 /* AF_NETLINK */, 6, 0);
+    f.ends(f.refuse(e_afnosupport));
+    f.ends(f.refuse(e_afnosupport));
+    f.add(kLoad, argument(1));
+    f.add(kMask, 0xf);
+    f.add(kIs, 1 /* SOCK_STREAM */, 4, 0);
+    f.add(kIs, 5 /* SOCK_SEQPACKET */, 3, 4);
+    f.add(kLoad, argument(2));
+    f.add(kIs, 0 /* NETLINK_ROUTE */, 1, 0);
+    f.ends(f.refuse(e_protonosupport));
+    f.ends(kAllow);
+    f.ends(f.refuse(e_acces));
+    f.never(e_nosys, k_ring, k_ring_enter, k_ring_register);    // which ask without a call a filter sees
+    if (!all) { f.ends(kAllow); return; }
+    // Whom it signals: by a number, which is looked at; not by a descriptor, which may be another a moment later, nor by a file that does.
+    if (judged) {
+        f.asks(k_kill, k_tkill, k_tgkill, k_queue, k_tgqueue);
+        f.never(e_nosys, k_pidfd_signal);
+        f.neither(k_fcntl, 1, 8 /* F_SETOWN */, 15 /* F_SETOWN_EX */, e_perm);
+    }
+    // The person's terminal: nothing is put into it. And the owner of a file's signals, asked for the other way.
+    f.add(kIs, k_ioctl, 0, 7);
+    f.add(kLoad, argument(1));
+    f.add(kIs, 0x5412 /* TIOCSTI */, 3, 0);
+    f.add(kIs, 0x541c /* TIOCLINUX */, 2, 0);
+    f.add(kIs, 0x8901 /* FIOSETOWN */, 1, 0);
+    f.add(kIs, 0x8902 /* SIOCSPGRP */, 0, 1);
+    f.ends(f.refuse(e_perm));
+    f.ends(kAllow);
+    // How another program runs is said by who began it: the guard is asked, for a thread is named by its number as well.
+    const auto judges_another = [&](unsigned at, auto... calls) { (f.only_nothing(calls, at, kAsks), ...); };
+    judges_another(0, k_prlimit, k_setparam, k_setscheduler, k_setattr, k_setaffinity, k_migrate, k_move_pages);
+    judges_another(1, k_setpriority, k_ioprio);
+    f.never(e_perm, k_kcmp, k_madvise_of, k_perf, k_bpf, k_handle);
+    // What everybody's programs share by a number or a name that is no file's.
+    f.never(e_nosys, k_shmget, k_semget, k_msgget, k_mq_open, k_mq_unlink, k_add_key, k_request_key, k_keyctl);
+    // A file's attributes by its name, which Landlock lets be: the guard changes them beneath a grant.
+    f.never(e_perm, c_fchmodat, c_fchmodat2, c_fchownat, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_setxattrat, c_removexattrat, c_file_setattr);
+    f.only_nothing(static_cast<unsigned>(c_utimensat), 1, f.refuse(e_perm), true);
+#if defined(__x86_64__)
+    f.never(e_perm, c_chmod, c_chown, c_lchown, c_utime, c_utimes, c_futimesat);
+#endif
+    f.ends(kAllow);
+}
+
+}  // namespace
+
+bool can_hold() { return landlock() >= kLeast; }
+bool may_hold() { return can_hold() && !(g_image && shared().guarded != 0); }
+
+okl_long hold_to_grants(const book& b) {
+    const int abi = landlock();
+    if (abi < kLeast) return -e_nosys;
+    // Everything its version knows of files; to listen, where the network is the start's own; signals and nameless sockets, to its own.
+    struct { okl_u64 files, ports, scope; } all{ (okl_u64{1} << (abi >= 5 ? 16 : 15)) - 1, abi >= 4 && b.network != 0 ? okl_u64{3} : 0, abi >= 6 && b.guarded == 2 ? okl_u64{3} : 0 };
+    const okl_long size = abi >= 6 ? 24 : abi >= 4 ? 16 : 8;
+    const okl_long rules = ask(nr_landlock_create_ruleset, as(&all), size, 0);
+    if (failed(rules)) return rules;
+    constexpr okl_u64 starts = 1, reads = 4, lists = 8, writes = 2, controls = okl_u64{1} << 15;
+    struct __attribute__((packed)) { okl_u64 allowed; int parent; } rule{};
+    const auto allow = [&](okl_long fd, okl_u64 what) {
+        kstat st{};
+        // Of a file it cannot be said that something is made in it.
+        const bool folder = !failed(kfstat(fd, &st)) && (st.mode & 0170000) == 0040000;
+        constexpr okl_u64 of_a_file = starts | reads | writes | (okl_u64{1} << 14) | controls;
+        rule.allowed = what & all.files & (folder ? ~okl_u64{0} : of_a_file);
+        rule.parent = static_cast<int>(fd);
+        return ask(nr_landlock_add_rule, rules, 1 /* PATH_BENEATH */, as(&rule), 0);
+    };
+    okl_long why = 0;
+    for (okl_u32 i = 0; i < b.count && !failed(why); ++i) {
+        const grant& g = b.all[i];
+        const char* const source = g.m == 0 ? "/" : b.text(g.source);
+        if (is_the_guards(b.text(g.name))) continue;
+        const okl_long fd = kopenat(at_fdcwd, as(source), o_path | o_cloexec);
+        if (failed(fd)) { why = fd; break; }
+        why = allow(fd, g.read_only != 0 ? starts | reads | lists : ~okl_u64{0});
+        ask(nr_close, fd);
+    }
+    // This image, by which every program of the start is begun, and what they share.
+    if (!failed(why)) why = allow(b.kept + 1, starts | reads);
+    if (!failed(why)) why = ask(nr_prctl, 38 /* PR_SET_NO_NEW_PRIVS */, 1, 0, 0, 0);
+    if (!failed(why)) why = ask(nr_landlock_restrict_self, rules, 0);
+    ask(nr_close, rules);
+    if (failed(why)) return why;
+    static constinit filter f{};
+    compose(f, b.network != 0, b.guarded == 2, abi < 6);
+    struct { unsigned short n; const step* at; } program{ static_cast<unsigned short>(f.n), f.at };
+    if (b.guarded != 2) return ask(nr_prctl, 22 /* PR_SET_SECCOMP */, 2, as(&program), 0, 0);
+    const okl_long listener = ask(nr_seccomp, 1 /* SET_MODE_FILTER */, 1 << 3 /* NEW_LISTENER */ | 1 << 5 /* WAIT_KILLABLE_RECV */, as(&program));
+    if (failed(listener)) return listener;
+    why = begin_judging(listener);
+    ask(nr_close, listener);
+    return why;
+}
+
+}  // namespace okl::lnx
+#endif

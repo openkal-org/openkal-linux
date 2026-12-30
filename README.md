@@ -8,7 +8,7 @@ kernel's own system calls and uses no C library, so a C library can be built abo
 openkal = "^0.27.7"
 
 [target.'cfg(os = "linux")'.dependencies]
-openkal-linux = "^0.28.14"
+openkal-linux = "^0.28.15"
 ```
 
 Every interface of openkal is provided, on `x86_64`, `aarch64`, `riscv64` and `i386`. By default it borrows the
@@ -24,7 +24,8 @@ it is told.
 |---|---|---|
 | a unit that keeps its programs | a control group | the user's `systemd`, or a group handed to the program |
 | names, confinement, a network of its own | namespaces | Linux 5.12 |
-| names alone, where no namespace is given (Android) | the program mapped by its loader | the feature `linux-programs` |
+| names, where no namespace is given (Android) | the program mapped by its loader | the feature `linux-programs` |
+| confinement and a network of its own there | Landlock, a filter and a guard | Linux 6.2; Android 16 |
 | images started like programs | a list of formats of the namespace | Linux 6.7 |
 | changes kept apart | an overlay | ext4, btrfs, xfs or f2fs; tmpfs from Linux 6.6 |
 

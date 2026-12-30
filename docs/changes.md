@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.15 adds
+
+**A program is held to its grants where there is no namespace** (feature `linux-programs`; openkal 0.27.8, clauses 7.27 and
+7.28). Until here such a start had names alone. From Linux 6.2, on Android from release 16 where the kernel has Landlock,
+`KAL_SPAWN_CONFINE` with names, `KAL_PROCESS_PROP_CONFINE_PROGRAMS` and a network of its own are offered, and the kernel is what
+holds the program. The [design notes](design.md#a-boundary-where-there-is-no-namespace) say how, and what such a program does not have.
+
 ## What 0.28.14 adds and mends
 
 **A call the system refuses by ending the program is answered as one it does not have** (`src/refused.cpp`). Android ends

@@ -10,6 +10,7 @@
 #include "../sys.h"
 #if defined(OKL_LINUX_PROGRAMS)
 #include "names.h"
+#include "held.h"
 
 namespace okl::lnx {
 namespace {
@@ -156,7 +157,8 @@ okl_u64 before(okl_u64 process) {
     char b[256];
     text t(b, sizeof b);
     t << "/proc/" << process << "/stat";
-    const okl_long f = ask(nr_openat, at_fdcwd, reinterpret_cast<okl_long>(b), o_rdonly | o_cloexec);
+    okl_long f = ask(nr_openat, at_fdcwd, reinterpret_cast<okl_long>(b), o_rdonly | o_cloexec);
+    if (f == -e_acces && g_book->guarded == 2) f = guarded_proc(b, o_rdonly | o_cloexec);
     if (failed(f)) return 0;
     const okl_long n = ask(nr_read, f, reinterpret_cast<okl_long>(b), sizeof b - 1);
     ask(nr_close, f);

@@ -95,9 +95,9 @@ that may come at any time, all are held while the loader answers.
 | calls that came later: `openat2`, `open_tree`, `getxattrat`, `io_uring` | are answered as on a kernel without them |
 | `/proc/<process>/exe` of a program in another such start | leads nowhere |
 
-**No boundary is claimed.** A program shares its memory with what answers it. `KAL_PROCESS_PROP_GRANT_NAMES`,
-`KAL_PROCESS_PROP_GRANT_ROOT` and `KAL_PROCESS_PROP_STARTS_IMAGES` are stated, and `KAL_PROCESS_PROP_CONFINE_PROGRAMS` is
-not. The way is taken where a namespace and the helper are both refused; the caller asks and is answered as before.
+**The loader is no boundary.** A program shares its memory with what answers it, so without more only names are claimed:
+`KAL_PROCESS_PROP_GRANT_NAMES`, `KAL_PROCESS_PROP_GRANT_ROOT` and `KAL_PROCESS_PROP_STARTS_IMAGES`. The way is taken where a
+namespace and the helper are both refused; the caller asks and is answered as before.
 
 **Memory shared by a name** is a file in `/dev/shm`. Where the system has no such directory, as Android, it is `dev/shm` of the
 top that is given, if there is one.
@@ -113,6 +113,37 @@ processors did is not known, and said to be nothing.
 **An image in such a start** is run by its loader, which is this program: nothing is mapped, and what the loader asks by a name
 is answered in place (`src/sys.h`, `sys`). Another copy of a loader, as one that was installed, lies at the place this one has. It is
 known by its note (openkal, clause 12.4, type 7), and this one does what it was asked to.
+
+#### A boundary where there is no namespace
+
+From Linux 6.2 the kernel holds such a start to its grants, and `KAL_PROCESS_PROP_CONFINE`,
+`KAL_PROCESS_PROP_CONFINE_PROGRAMS` and `KAL_PROCESS_PROP_OWN_NETWORK` are stated (`src/linux/held.h`). Android lets an
+application ask for it from release 16 on, where its kernel has Landlock; the common kernel 6.12 does.
+
+| Part | What it does |
+|---|---|
+| Landlock | what is opened, made, moved, started and removed lies beneath a grant, with its rights |
+| a filter | refuses what Landlock does not know: to connect, to signal another program, to change a file's attributes by its name, and what is shared by a number instead of a file |
+| the guard | a process of the start that is held to nothing, and does for a program what concerns the start alone |
+
+The guard is asked over a socket every program of the start has, and by the kernel about a signal, which the program
+then sends itself. It looks at the thing, not at what is said of it: a name is opened and counts as what the kernel
+says was opened, a socket is the one handed over, who asks is told by the kernel. A program that asks it past the loader is
+answered as any other. It ends with the last program that could ask.
+
+A network of its own is the loopback's: a program reaches the ports programs of its start listen at. The kernel has one table of
+ports for all, so a port somebody else has is taken, and somebody else may reach one of the start's.
+
+| What a held program does not have here, and has with namespaces | |
+|---|---|
+| a local socket for messages (`SOCK_DGRAM` with a name) | the kernel could not say to whom it sends; `EACCES`, as `syslog` finds it |
+| messages over the internet in a network of its own | the same |
+| the list of all processes | it has everybody's; the program's own and its children's records are there |
+| a boundary within a boundary | is refused; a start with names of its own is not |
+| the times and the size of a file outside, asked past the loader by a name that is guessed | are told; Landlock does not know of the question |
+
+`tests/linux/programs/held.py` tries 62 ways out, each past the loader as well, once from a start that is held to nothing, where
+they succeed. To be held costs a start 0.1 ms and a build nothing that is measured.
 
 What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of
 `tools/linux-programs.sh`; `--no-relax` is among them because lld before 19 shortens an address above 4 GiB to its lower half.

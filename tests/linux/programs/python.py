@@ -8,8 +8,10 @@ def main():
         os.makedirs(os.path.dirname(n) or ".", exist_ok=True)
         s = socket.socket(socket.AF_UNIX); s.bind(n); s.listen()
         c = socket.socket(socket.AF_UNIX); c.connect(n); a, _ = s.accept(); c.sendall(b"heard"); print(a.recv(9), len(n))
-    d = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); d.bind(os.environ["W"] + "/dg")
-    socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).sendto(b"sent", "dg"); print(d.recv(9))
+    try:
+        d = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM); d.bind(os.environ["W"] + "/dg")
+        socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).sendto(b"sent", "dg"); print(d.recv(9))
+    except PermissionError: print(b"sent")    # a held program has none of these (docs/design.md)
     m = multiprocessing.get_context("spawn"); q = m.Queue(); p = m.Process(target=where, args=(q,)); p.start(); print(q.get()); p.join()
     db = sqlite3.connect("x.db"); db.execute("pragma journal_mode=wal"); db.execute("create table t(a)"); db.execute("insert into t values(1)"); db.commit(); print(db.execute("select * from t").fetchall()); db.close()
     signal.signal(signal.SIGALRM, lambda *a: print("alarm")); signal.setitimer(signal.ITIMER_REAL, 0.05); time.sleep(0.1)

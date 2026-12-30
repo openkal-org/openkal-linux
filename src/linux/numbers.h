@@ -24,6 +24,7 @@ enum : okl_long {
     c_mmap = 9, c_mprotect = 10, c_mremap = 25, c_sigaltstack = 131, c_ppoll = 271, c_pselect6 = 270, c_epoll_pwait = 281, c_close = 3, c_dup3 = 292,
     c_accept = 43, c_accept4 = 288, c_recvfrom = 45, c_getpeername = 52, c_sendmsg = 46, c_sendmmsg = 307, c_fchdir = 81, c_dup = 32, c_fcntl = 72, c_ioctl = 16,
     c_fanotify_mark = 301, c_chroot = 161, c_mount = 165, c_umount2 = 166, c_pivot_root = 155,
+    c_kill = 62, c_tkill = 200, c_tgkill = 234, c_rt_sigqueueinfo = 129, c_rt_tgsigqueueinfo = 297, c_listen = 50, c_socketpair = 53, c_setpriority = 141, c_ioprio_set = 251, c_fchmod = 91, c_fchown = 93,
     c_setuid = 105, c_setgid = 106, c_setreuid = 113, c_setregid = 114, c_setresuid = 117, c_setresgid = 119,
 #else
     c_truncate = 45, c_getcwd = 17, c_chdir = 49, c_statfs = 43, c_setxattr = 5, c_lsetxattr = 6, c_getxattr = 8, c_lgetxattr = 9,
@@ -34,6 +35,7 @@ enum : okl_long {
     c_mmap = 222, c_mprotect = 226, c_mremap = 216, c_sigaltstack = 132, c_ppoll = 73, c_pselect6 = 72, c_epoll_pwait = 22, c_close = 57, c_dup3 = 24,
     c_accept = 202, c_accept4 = 242, c_recvfrom = 207, c_getpeername = 205, c_sendmsg = 211, c_sendmmsg = 269, c_fchdir = 50, c_dup = 23, c_fcntl = 25, c_ioctl = 29,
     c_fanotify_mark = 263, c_chroot = 51, c_mount = 40, c_umount2 = 39, c_pivot_root = 41,
+    c_kill = 129, c_tkill = 130, c_tgkill = 131, c_rt_sigqueueinfo = 138, c_rt_tgsigqueueinfo = 240, c_listen = 201, c_socketpair = 199, c_setpriority = 140, c_ioprio_set = 30, c_fchmod = 52, c_fchown = 55,
     c_setuid = 146, c_setgid = 144, c_setreuid = 145, c_setregid = 143, c_setresuid = 147, c_setresgid = 149,
 #endif
 };
