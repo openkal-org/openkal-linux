@@ -7,7 +7,10 @@ apk="$1"; from="$2"; app=org.openkal.probe; there=/data/local/tmp/probe
 adb() { timeout 240 adb "$@" || { local e=$?; [ $e != 124 ] || echo "the device does not answer: adb $1" >&2; return $e; }; }
 as() { adb shell run-as $app sh -c "'$1'"; }
 adb wait-for-device; adb uninstall $app > /dev/null 2>&1 || true
-adb install --no-incremental -r "$apk" > /dev/null; adb shell rm -rf $there; adb push "$from" $there > /dev/null; adb shell chmod -R a+rX $there
+# An emulator may stand still at the first thing it is asked for once it says it has started. Nothing of the application has run by then.
+installed=; for n in 1 2 3; do timeout 80 adb install --no-incremental -r "$apk" > /dev/null && { installed=1; break; }; echo "not installed at time $n" >&2; timeout 20 adb reconnect > /dev/null || true; timeout 60 adb wait-for-device || true; done
+[ -n "$installed" ] || { echo "the device takes no application" >&2; exit 1; }
+adb shell rm -rf $there; adb push "$from" $there > /dev/null; adb shell chmod -R a+rX $there
 as "mkdir -p files && rm -rf files/* && cp -R $there/* files/ && cd files && for a in *.tar; do [ -f \$a ] && mkdir -p \${a%.tar} && tar -xf \$a -C \${a%.tar} 2> /dev/null; rm -f \$a; done; true"
 adb logcat -c || true
 adb shell am start -W -n $app/android.app.NativeActivity > /dev/null
