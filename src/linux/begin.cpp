@@ -180,6 +180,9 @@ void begin(const view::order& o, char** argv, char** envp) {
         if (failed(r)) stop(r);
         if (failed(kfstatat(at_fdcwd, p.at, &there, 0)) || (there.mode & 0170000) != 0040000) stop(-e_noent);
         if (callers != nullptr) use(const_cast<book*>(callers));
+        // One that is found there already changes nothing there, nor what lies over a part of it (rule 2): whoever starts a program in all it
+        // finds itself gives it `/' behind the others.
+        if (g.read_only == 0 && !p.read_only && same(held, there)) continue;
         static char given_name[kName];
         copy(given_name, name, length(name) + 1);
         give(given_name, o.text(g.source), g.read_only != 0);

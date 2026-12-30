@@ -94,6 +94,8 @@ if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" rights "* ]]; then
           mkdir -p "$r/one/deeper"; cp "$starter" "$r/top/starter"
           timeout 60 "$starter" "${list[@]}" -C "$r/proj" "/=$r/top" "${given[@]}" "${shown[@]}" -- "$starter" -C /proj "/twice=/one" "/once=/data" "/one=/data" "/twice=/proj" -- "$(realpath "$(type -P bash)")" -c \
               'echo x > /once/f; cat /once/f; echo in it > /once/in/new; cat /once/in/new; echo x > /one/f; cat /one/f; ls /twice'
+          echo "with all that is found here, given last"
+          timeout 60 "$starter" "${list[@]}" -C "$r/proj" "/var=$r/data" "/var/in=$r/in" "/=/" -- "$(realpath "$(type -P ls)")" /var /var/in
         } > "$r.said" 2>&1 < /dev/null
         if diff "$here/programs/rights.expected" "$r.said" > "$r.diff"; then passed "rights ($release)"; else failed "rights ($release)" "$r.diff"; fi
     done
