@@ -410,14 +410,15 @@ int attempt_and_end(void* by_the_helper) {
     sys(okl::nr_exit_group, attempt());
     for (;;) { }
 }
-trial attempted(bool by_the_helper) {
+// What it ended with, done by a process of its own in this one's memory; -1: it did not come to its end.
+int ended_with(int (*does)(void*), void* with) {
     static constexpr okl_long bytes = 16384;
     const okl_long stack = okl::mmap(0, bytes, okl::prot_read | okl::prot_write, okl::map_private | okl::map_anonymous, -1, 0);
-    if (failed(stack)) return no_mount;
+    if (failed(stack)) return -1;
     okl::ksigset every = okl::refused::every_other, mask = 0;
     sys(okl::nr_rt_sigprocmask, 2 /* SIG_SETMASK */, as(&every), as(&mask), sizeof every);
     // No signal at its end: a caller that handles its children's does not see this one.
-    const okl_long child = okl::clone_on_stack(&attempt_and_end, reinterpret_cast<char*>(stack) + bytes, kShareMemory | kWaitForStart, by_the_helper ? &g_yes : nullptr);
+    const okl_long child = okl::clone_on_stack(does, reinterpret_cast<char*>(stack) + bytes, kShareMemory | kWaitForStart, with);
     int status = -1;
     if (!failed(child)) {
         okl_long r;
@@ -425,7 +426,11 @@ trial attempted(bool by_the_helper) {
     }
     sys(okl::nr_rt_sigprocmask, 2, as(&mask), 0, sizeof mask);
     sys(okl::nr_munmap, stack, bytes);
-    return status == 0 ? a_mount : status == no_overlay << 8 ? no_overlay : no_mount;
+    return (status & 0x7f) == 0 ? status >> 8 : -1;
+}
+trial attempted(bool by_the_helper) {
+    const int r = ended_with(&attempt_and_end, by_the_helper ? &g_yes : nullptr);
+    return r == 0 ? a_mount : r == no_overlay ? no_overlay : no_mount;
 }
 
 enum way : int { not_asked = 0, no_way = 1, own_way = 2, helped = 3, mapped = 4 /* linux/program.h */ };
@@ -551,17 +556,22 @@ okl_u32 available() {
 }
 #if defined(OKL_LINUX_PROGRAMS)
 // ASKED BY A FILE THAT IS NO PROGRAM: a system that starts files says so (ENOEXEC), one that starts none of these refuses it before it looks
-// what the file is.
+// what the file is. A process of its own asks: while a thread is at `execve', the kernel begins no other thread beside it (EAGAIN).
+static int refused_to_start(void* file) {
+    const char* const none[] = { nullptr };
+    const okl_long r = sys(okl::nr_execveat, *static_cast<okl_long*>(file), as(""), as(none), as(none), okl::at_empty_path);
+    sys(okl::nr_exit_group, r == -okl::e_acces ? 1 : 0);
+    for (;;) { }
+}
 bool starts_what_the_system_refuses() {
     static int known = 0;    // 1 yes, 2 no
     int k = __atomic_load_n(&known, __ATOMIC_ACQUIRE);
     if (k == 0) {
         k = 2;
         if (chosen() == mapped) {
-            const okl_long f = sys(okl::nr_memfd_create, as("no program"), 1 /* MFD_CLOEXEC */);
-            const char* const none[] = { nullptr };
+            okl_long f = sys(okl::nr_memfd_create, as("no program"), 1 /* MFD_CLOEXEC */);
             if (!failed(f)) {
-                if (sys(okl::nr_execveat, f, as(""), as(none), as(none), okl::at_empty_path) == -okl::e_acces) k = 1;
+                if (ended_with(&refused_to_start, &f) == 1) k = 1;
                 sys(okl::nr_close, f);
             }
         }

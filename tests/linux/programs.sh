@@ -83,5 +83,10 @@ if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" etc "* ]]; then
         if [ "$said" = "nameserver 192.0.2.1" ]; then passed "etc ($release)"; else echo "$said" > "$top/etc.said"; failed "etc ($release)" "$top/etc.said"; fi
     done
 fi
+# A start keeps nothing else of the caller's waiting or from being done.
+if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" beside "* ]]; then
+    for _ in $(seq 200); do timeout 20 "$starter" --beside "$(realpath "$(type -P true)")" || { echo "ended with $?"; break; }; done > "$top/beside.said" 2>&1
+    if [ -s "$top/beside.said" ]; then failed beside "$top/beside.said"; else passed beside; fi
+fi
 echo "$fails failed"
 [ "$fails" = 0 ]

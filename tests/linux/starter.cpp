@@ -1,6 +1,7 @@
 // A start with names, on a system that gives no namespaces (src/linux/program.h).
 //
 //     starter [--android <release>] [<name>=<directory>[:ro]]... -- <program> <arguments>...
+//     starter --beside <program>     the program, with the caller's names, while other contexts are begun
 //
 // The program finds the directories at their names. `unshare' is refused first, as Android refuses it; with a release, everything
 // beside that release's list raises a signal.
@@ -9,6 +10,7 @@
 #include <openkal/fs.h>
 #include <openkal/process.h>
 #include <openkal/stream.h>
+#include <openkal/task.h>
 #include <asm/unistd.h>
 #include "../../src/sys.h"
 #include "../android_calls.h"
@@ -94,6 +96,37 @@ void hold_to(int release) {
     refuse(code, n);
 }
 
+// Whatever a start asks the system, it keeps this program from nothing else meanwhile: another context can be begun at every moment of it.
+struct beside {
+    kal_dir     root;
+    const char* program;
+    int         result = -1, over = 0;
+};
+void starts(void* with) {
+    auto& b = *static_cast<beside*>(with);
+    const char* const words[] = { b.program };
+    const kal_uintptr length[] = { okl::length(b.program) };
+    kal_spawn how{ b.root, b.root, nullptr, nullptr, 0, 0 };
+    kal_process p{};
+    int status = 0, ended = 0;
+    b.result = kal_process_spawn(&how, b.program + 1, length[0] - 1, const_cast<const char**>(words), length, 1, nullptr, nullptr, 0, nullptr, &p);
+    if (b.result == kal_ok) b.result = kal_process_wait(p, &status, &ended);
+    if (b.result == kal_ok) b.result = status + ended;
+    __atomic_store_n(&b.over, 1, __ATOMIC_RELEASE);
+}
+int with_others_begun(kal_dir root, const char* program) {
+    beside b{ root, program };
+    kal_task one{};
+    if (const int r = kal_task_start(&starts, &b, &one); r != kal_ok) ends("no context", r);
+    while (!__atomic_load_n(&b.over, __ATOMIC_ACQUIRE)) {
+        kal_task other{};
+        if (const int r = kal_task_start([](void*) {}, nullptr, &other); r != kal_ok) ends("no context could be begun beside a start", r);
+        kal_task_join(other);
+    }
+    kal_task_join(one);
+    return b.result;
+}
+
 }  // namespace
 
 extern "C" int main(int argc, char** argv, char** envp) {
@@ -114,6 +147,7 @@ extern "C" int main(int argc, char** argv, char** envp) {
         found = kal_fs_preopen(k, &root, n, sizeof n, &l) == kal_ok && l == 1 && n[0] == '/';
     }
     if (!found) ends("the root is not to be had", 0);
+    if (i + 1 < argc && okl::equal(argv[i], "--beside")) return with_others_begun(root, argv[i + 1]);
     static kal_preopen grants[32];
     kal_uintptr count = 0;
     const char* here = "/";
