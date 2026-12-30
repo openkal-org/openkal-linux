@@ -295,6 +295,53 @@ okl_long to_who_one_is(okl_long n, const okl_long* x) {
     return p.read_only ? -e_rofs : ask(c_linkat, x[0], x[1], at_fdcwd, as(p.at), x[4]);
 }
 
+#if defined(__x86_64__)
+// Those a later call took the place of, by that: Android refuses an application most of them, and an older C library asks them. No filter
+// of this loader brings one of these here.
+[[gnu::noinline]] okl_long by_the_later(okl_long n, const okl_long* x) {
+    struct seconds { okl_long whole, millionths; } s{};
+    ktimespec t{};
+    switch (n) {
+        case c_poll: {
+            const int ms = static_cast<int>(x[2]);
+            t.sec = ms / 1000, t.nsec = ms % 1000 * 1000000;
+            return ask(c_ppoll, x[0], x[1], ms < 0 ? 0 : as(&t), 0, 0);
+        }
+        case c_select: {
+            if (x[4] == 0) return ask(c_pselect6, x[0], x[1], x[2], x[3], 0, 0);
+            if (!readable(x[4])) return -e_fault;
+            copy(&s, reinterpret_cast<const void*>(x[4]), sizeof s);
+            if (s.whole < 0 || s.millionths < 0) return -e_inval;
+            t.sec = s.whole + s.millionths / 1000000, t.nsec = s.millionths % 1000000 * 1000;
+            const okl_long r = ask(c_pselect6, x[0], x[1], x[2], x[3], as(&t), 0);
+            s = { t.sec, t.nsec / 1000 };    // what was left of it is said, as Linux does
+            copy(reinterpret_cast<void*>(x[4]), &s, sizeof s);
+            return r;
+        }
+        case c_epoll_wait: return ask(c_epoll_pwait, x[0], x[1], x[2], x[3], 0, sizeof(ksigset));
+        case c_pause: return ask(c_ppoll, 0, 0, 0, 0, 0);
+        case c_pipe: return ask(nr_pipe2, x[0], 0);
+        case c_eventfd: return ask(c_eventfd2, x[0], 0);
+        case c_signalfd: return ask(c_signalfd4, x[0], x[1], x[2], 0);
+        case c_epoll_create: return static_cast<int>(x[0]) <= 0 ? -e_inval : ask(c_epoll_create1, 0);
+        case c_inotify_init: return ask(c_inotify_init1, 0);
+        case c_getpgrp: return ask(c_getpgid, 0);
+        case c_fork: return ask(nr_clone, 17 /* SIGCHLD */, 0, 0, 0, 0);
+        case c_time: {
+            ask(nr_clock_gettime, 0 /* CLOCK_REALTIME */, as(&t));
+            if (x[0] != 0) { if (!readable(x[0])) return -e_fault; copy(reinterpret_cast<void*>(x[0]), &t.sec, sizeof t.sec); }
+            return t.sec;
+        }
+        case c_alarm: {
+            struct { seconds every, next; } set{ {}, { static_cast<okl_long>(static_cast<unsigned>(x[0])), 0 } }, was{};
+            if (const okl_long r = ask(c_setitimer, 0 /* ITIMER_REAL */, as(&set), as(&was)); failed(r)) return r;
+            return was.next.whole + ((was.next.whole == 0 && was.next.millionths != 0) || was.next.millionths >= 500000);
+        }
+        default: return -e_nosys;
+    }
+}
+#endif
+
 }  // namespace
 
 okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
@@ -401,6 +448,8 @@ okl_long answer(okl_long n, okl_long* x, const interrupted* by) {
             }
             return answer(c_utimensat, y, by);
         }
+        case c_poll: case c_pipe: case c_select: case c_pause: case c_alarm: case c_fork: case c_getpgrp: case c_time: case c_epoll_create:
+        case c_epoll_wait: case c_inotify_init: case c_signalfd: case c_eventfd: return by_the_later(n, x);
 #endif
         default: break;
     }

@@ -127,7 +127,7 @@ bool may_wait(okl_long n) {
         case c_openat: case c_connect: case c_sendto: case c_execve: case c_execveat: case c_rt_sigsuspend: case c_ppoll: case c_pselect6:
         case c_epoll_pwait: case c_epoll_pwait2: return true;
 #if defined(__x86_64__)
-        case c_open: case c_creat: return true;
+        case c_open: case c_creat: case c_poll: case c_select: case c_epoll_wait: case c_pause: return true;
 #endif
         default: return false;
     }

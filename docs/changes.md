@@ -24,6 +24,9 @@ the loader that is there does what it was asked to, for both lie at one place.
 Where the system lets an application start none of its own files, as Android, the loader starts them, and the system's programs
 too: a shell of the system's starts the files of a project then.
 
+Android refuses an application of x86_64 the calls a later one took the place of, `poll`, `fork`, `pipe` and `select` among them; an older
+C library asks them, and the loader answers each by the later one. arm64 never had them.
+
 What Android refuses to tell an application is answered from what it does tell: the links of the network, `/proc/stat`, `uptime`,
 `loadavg` and `version`; and memory shared by a name lies in the root that is given.
 

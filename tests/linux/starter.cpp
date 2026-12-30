@@ -61,12 +61,11 @@ constexpr call kCalls[] = {
     ANDROID_CALLS_SOME(OF)
 #undef OF
 #if defined(__x86_64__)
-    // What arm64 never had, and an x86_64 application may ask.
+    // What arm64 never had, and an x86_64 application may ask (the same lists of AOSP's): no `poll', and no `fork'.
 #define OF(name) { __NR_##name, 0x3f },
-    OF(open) OF(stat) OF(lstat) OF(access) OF(readlink) OF(creat) OF(rename) OF(mkdir) OF(rmdir) OF(link) OF(unlink) OF(symlink) OF(chmod)
-    OF(chown) OF(lchown) OF(utime) OF(utimes) OF(futimesat) OF(mknod) OF(poll) OF(select) OF(pipe) OF(dup2) OF(fork) OF(vfork) OF(arch_prctl)
-    OF(getpgrp) OF(epoll_wait) OF(epoll_create) OF(eventfd) OF(signalfd) OF(inotify_init) OF(getdents) OF(time) OF(alarm) OF(pause)
+    OF(open) OF(readlink) OF(getdents) OF(vfork) OF(arch_prctl)
 #undef OF
+    { __NR_stat, 0x3e },
 #endif
 };
 // The list of the network's links, as SELinux refuses it there (from 11): a socket of its kind has no port of the program's, and the

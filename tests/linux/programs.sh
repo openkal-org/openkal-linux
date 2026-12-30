@@ -58,6 +58,7 @@ alike files   bash files.sh
 alike signals bash signals.sh
 alike scripts bash scripts.sh
 alike python  python3 python.py
+alike older   python3 older.py
 alike git     bash git.sh
 alike cc      bash cc.sh
 alike node    node node.js

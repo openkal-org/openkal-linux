@@ -72,7 +72,7 @@ struct set {
             c_io_uring_setup, c_sigaltstack, c_ppoll, c_epoll_pwait, c_epoll_pwait2, c_pselect6, c_sendto, c_close, c_dup3, c_close_range, c_mmap, c_mprotect,
 #if defined(__x86_64__)
             c_open, c_stat, c_lstat, c_access, c_readlink, c_creat, c_rename, c_mkdir, c_rmdir, c_link, c_unlink, c_symlink, c_chmod,
-            c_chown, c_lchown, c_utime, c_utimes, c_futimesat, c_mknod, c_dup2,
+            c_chown, c_lchown, c_utime, c_utimes, c_futimesat, c_mknod, c_dup2, c_poll, c_select, c_epoll_wait,
 #endif
         };
         for (const okl_long n : all) word[n / 64] |= okl_u64{1} << (n % 64);
