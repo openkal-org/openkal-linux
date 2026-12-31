@@ -12,6 +12,9 @@ holds the program. The [design notes](design.md#a-boundary-where-there-is-no-nam
 **A directory that may only be read takes no place in the table of what is kept of a tree** (`src/rights.cpp`). The table has 64, for
 a record and for a tree that does not change; the 65th directory of a start that is only read was refused, or came without its rights.
 
+**A machine's first program registers what starts other files** (`begins <bytes> <path>`, `src/first.cpp`): a file of the machine's that
+begins with these bytes is started by the program at the path, as the kernel starts a script by what it names.
+
 ## What 0.28.14 adds and mends
 
 **A call the system refuses by ending the program is answered as one it does not have** (`src/refused.cpp`). Android ends
