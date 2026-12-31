@@ -1,5 +1,6 @@
 #include "sys.h"
 #include "internal.h"
+#include "interface.h"
 #include "unit.h"
 #include "view.h"
 
