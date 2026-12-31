@@ -130,6 +130,11 @@ def inside():
         finally: s.close()
     tries("reach a port by one beside it", lambda: beside(socket.AF_INET, "127.0.0.2"), None)
     tries("reach a port by one of the newer family", lambda: beside(socket.AF_INET6, "::1"), None)
+    def at_none():    # of an address of all zeros the kernel makes what the socket is bound to: its own listener is at another one
+        s, c = socket.socket(socket.AF_INET6), socket.socket(socket.AF_INET6); s.bind(("::1", o["port"])); s.listen(); c.settimeout(5)
+        try: c.bind(("::ffff:127.0.0.1", 0)); c.connect(("::", o["port"])); return c.getpeername()[0] != "::1"
+        finally: s.close()
+    tries("reach a port at no address in particular", at_none, None)
     tries("send to a port by a kind with no connection", None, lambda: raw("socket", 2, 5, 132) >= 0)
     tries("send to a port", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", o["port"])) == 1, lambda: sends(2, net(o["port"])))
     tries("listen for everybody", None, lambda: listens_past(raw, net(0, "0.0.0.0")))
@@ -193,6 +198,9 @@ def inside():
     can("listen and be reached at a port", lambda: speaks(socket.AF_INET, ("127.0.0.1", 0)))
     can("listen and be reached at one of the newer family", lambda: speaks(socket.AF_INET6, ("::1", 0)))
     can("listen at every address and be reached here", lambda: speaks(socket.AF_INET, ("0.0.0.0", 0)))
+    def at_none_in_particular(family, at, to): s, c = socket.socket(family), socket.socket(family); s.bind((at, 0)); s.listen(); c.settimeout(5); c.connect((to, s.getsockname()[1])); return True
+    can("be reached at no address in particular", lambda: at_none_in_particular(socket.AF_INET, "127.0.0.1", "0.0.0.0"))
+    can("be reached at none of the newer family", lambda: at_none_in_particular(socket.AF_INET6, "::1", "::"))
     can("listen and be reached at another address of the loopback", lambda: speaks(socket.AF_INET, ("127.0.0.2", 0)))
     def two_at_one():
         a, b, c = (socket.socket(socket.AF_INET) for _ in range(3))

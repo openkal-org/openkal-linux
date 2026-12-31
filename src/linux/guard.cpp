@@ -362,9 +362,13 @@ okl_long connects(okl_long fd, question& q) {
         const bool by_the_other = family == kNewer && !older && l.by_the_older;
         if (by_the_other ? !alike(l.at, kFirst) : older != l.by_the_older || !alike(l.at, to)) continue;
         if (!still_listens(l)) continue;
-        if (by_the_other) {
-            auto* v = reinterpret_cast<internet6*>(q.text);
-            for (int i = 0; i < 16; ++i) v->at[i] = i == 10 || i == 11 ? 0xff : i == 12 ? 127 : i == 15;
+        // To the address that was looked at, written out: of one of all zeros the kernel makes what the socket itself is bound to, which
+        // may be another one, where somebody else listens.
+        if (family == kOlder) copy(reinterpret_cast<internet*>(q.text)->at, l.at, 4);
+        else {
+            auto* const v = reinterpret_cast<internet6*>(q.text)->at;
+            for (int i = 0; i < 12; ++i) v[i] = l.by_the_older && i >= 10 ? 0xff : 0;
+            copy(v + 12, l.at, 4);
         }
         return ask(nr_connect, fd, as(q.text), q.bytes);
     }
