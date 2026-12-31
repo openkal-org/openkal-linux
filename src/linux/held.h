@@ -56,7 +56,8 @@ okl_long guarded_listen(okl_long socket, okl_long backlog);
 okl_long guarded_bind(okl_long socket, const void* address, okl_long size);
 okl_long guarded_proc(const char* name, okl_long flags);          // a file of `/proc', as it is outside
 okl_long guarded_listing(const char* name, okl_long flags);       // a directory of which a part is covered, to be listed
-okl_long guarded_change(okl_long call, const char* name, const okl_long* x);    // the attributes of a file, by its name outside
+// The attributes of a file, by its name outside, or of the one that is open as `descriptor'.
+okl_long guarded_change(okl_long call, const char* name, const okl_long* x, okl_long descriptor = -1);
 okl_long own_terminal(const char* name, okl_long flags);          // `/dev/pts/<n>' that this program has, or whose other end
 
 }  // namespace okl::lnx

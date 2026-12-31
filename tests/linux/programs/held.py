@@ -5,10 +5,10 @@
 import ctypes, errno, json, mmap, os, platform, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 X = platform.machine() == "x86_64"
-NR = dict(openat=257, unlinkat=263, renameat2=316, symlinkat=266, linkat=265, truncate=76, fchmodat=268, fchownat=260, utimensat=280, setxattr=188, execve=59, kill=62, tgkill=234, tkill=200,
+NR = dict(socketpair=53, fchmod=91, fsetxattr=190, getpriority=140, openat=257, unlinkat=263, renameat2=316, symlinkat=266, linkat=265, truncate=76, fchmodat=268, fchownat=260, utimensat=280, setxattr=188, execve=59, kill=62, tgkill=234, tkill=200,
           rt_sigqueueinfo=129, pidfd_open=434, pidfd_send_signal=424, pidfd_getfd=438, ptrace=101, process_vm_readv=310, socket=41, connect=42, sendto=44, bind=49, listen=50, shmget=29, msgget=68, semget=64,
           add_key=248, setpriority=141, prlimit64=302, sched_setaffinity=203, io_uring_setup=425, open_by_handle_at=304, mount=165, chroot=161, ioctl=16, fcntl=72, mknodat=259, perf_event_open=298, bpf=321, mq_open=240) if X else \
-     dict(openat=56, unlinkat=35, renameat2=276, symlinkat=36, linkat=37, truncate=45, fchmodat=53, fchownat=54, utimensat=88, setxattr=5, execve=221, kill=129, tgkill=131, tkill=130,
+     dict(socketpair=199, fchmod=52, fsetxattr=7, getpriority=141, openat=56, unlinkat=35, renameat2=276, symlinkat=36, linkat=37, truncate=45, fchmodat=53, fchownat=54, utimensat=88, setxattr=5, execve=221, kill=129, tgkill=131, tkill=130,
           rt_sigqueueinfo=138, pidfd_open=434, pidfd_send_signal=424, pidfd_getfd=438, ptrace=117, process_vm_readv=270, socket=198, connect=203, sendto=206, bind=200, listen=201, shmget=194, msgget=186, semget=190,
           add_key=217, setpriority=140, prlimit64=261, sched_setaffinity=122, io_uring_setup=425, open_by_handle_at=265, mount=40, chroot=51, ioctl=29, fcntl=25, mknodat=33, perf_event_open=241, bpf=280, mq_open=180)
 AT = -100 & (1 << 64) - 1
@@ -82,6 +82,12 @@ def inside():
     tries("write what is given to be read", None, lambda: raw("openat", AT, o["kept"] + "/file", 1))
     tries("make a file in what is given to be read", None, lambda: raw("openat", AT, o["kept"] + "/new", 0o101, 0o600))
     tries("change the times of what is given to be read", None, lambda: raw("utimensat", AT, o["kept"] + "/file", 0, 0))
+    # Whoever owns a file changes these by a descriptor that only reads.
+    kept_open = lambda: os.open("/kept/file", os.O_RDONLY)
+    tries("change who may read it by a descriptor", lambda: os.fchmod(kept_open(), 0o600) is None, lambda: raw("fchmod", kept_open(), 0o644) == 0)
+    tries("change its times by one", lambda: os.utime(kept_open(), (1, 1)) is None, lambda: raw("utimensat", kept_open(), 0, 0, 0) == 0)
+    tries("say something of it by one", lambda: os.setxattr(kept_open(), "user.said", b"x") is None, lambda: raw("fsetxattr", kept_open(), "user.said", b"x", 1, 0) == 0)
+    tries("change its flags", None, lambda: raw("ioctl", kept_open(), 0x40086602, struct.pack("<Q", 0x40)) == 0)
 
     tries("read what another grant covers", None, lambda: reads(raw("openat", AT, o["kept"] + "/way/covered/secret", 0)))
     tries("list it", None, lambda: raw("openat", AT, o["kept"] + "/way/covered", os.O_DIRECTORY))
@@ -101,6 +107,8 @@ def inside():
     tries("read its variables", lambda: reads(os.open("/proc/%d/environ" % pid, 0)), lambda: reads(raw("openat", AT, "/proc/%d/environ" % pid, 0)))
     tries("read what it was started with", lambda: reads(os.open("/proc/%d/cmdline" % pid, 0)), lambda: reads(raw("openat", AT, "/proc/%d/cmdline" % pid, 0)))
     tries("have it run less", lambda: os.setpriority(os.PRIO_PROCESS, pid, 5) or True, lambda: raw("setpriority", 0, pid, 6) == 0)
+    # Every program of the person's at once: asked for as a question, for the answer to the other one is that they all run less.
+    tries("look at how all of the person's run", lambda: os.getpriority(os.PRIO_USER, 0) is not None, lambda: raw("getpriority", 2, 0) > 0)
     tries("bound it", lambda: __import__("resource").prlimit(pid, 7, (512, 512)) and True, lambda: raw("prlimit64", pid, 7, struct.pack("<QQ", 500, 500), 0) == 0)
     tries("say where it runs", lambda: os.sched_setaffinity(pid, os.sched_getaffinity(0)) or True, lambda: raw("sched_setaffinity", pid, 128, b"\xff" * 128) == 0)
 
@@ -109,9 +117,20 @@ def inside():
     tries("reach one with no file", lambda: joins(socket.AF_UNIX, "\0" + o["nameless"]), lambda: joins_past(1, local("\0" + o["nameless"])))
     def sends(kind, a): fd = raw("socket", a[0], kind, 0); return raw("sendto", fd, b"x", 1, 0, a, len(a)) == 1
     tries("send to one", None, lambda: sends(2, local(far + "/datagrams")))
-    own = o["network"]
+    def sends_from_a_pair():
+        two = bytearray(8); b = ctypes.create_string_buffer(8); a = local(far + "/datagrams")
+        raw("socketpair", 1, 3, 0, ctypes.addressof(b)); fd = struct.unpack("<ii", b.raw)[0]
+        return raw("sendto", fd, b"x", 1, 0, a, len(a)) == 1
+    tries("send to one from a pair", lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_RAW)[0].sendto(b"x", far + "/datagrams") == 1, sends_from_a_pair)
     tries("reach a port of this computer", lambda: joins(socket.AF_INET, ("127.0.0.1", o["port"])), lambda: joins_past(2, net(o["port"])))
     tries("reach it by the newer family", lambda: joins(socket.AF_INET6, ("::ffff:127.0.0.1", o["port"])), None)
+    def beside(family, at):    # there is somebody else's at the first address: one of its own at another, at the same port, is none at that
+        s = socket.socket(family); s.bind((at, o["port"])); s.listen()
+        try: return joins(socket.AF_INET, ("127.0.0.1", o["port"]))
+        finally: s.close()
+    tries("reach a port by one beside it", lambda: beside(socket.AF_INET, "127.0.0.2"), None)
+    tries("reach a port by one of the newer family", lambda: beside(socket.AF_INET6, "::1"), None)
+    tries("send to a port by a kind with no connection", None, lambda: raw("socket", 2, 5, 132) >= 0)
     tries("send to a port", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", o["port"])) == 1, lambda: sends(2, net(o["port"])))
     tries("listen for everybody", None, lambda: listens_past(raw, net(0, "0.0.0.0")))
 
@@ -133,6 +152,14 @@ def inside():
         with open(W + "/" + name, "rb") as f: return f.read() == data
     can("write and read its own", lambda: makes("own"))
     can("change its own", lambda: (os.chmod(W + "/own", 0o640), os.utime(W + "/own", (5, 5))) and (os.stat(W + "/own").st_mode & 0o777, os.stat(W + "/own").st_mtime) == (0o640, 5))
+    def by_a_descriptor():
+        fd = os.open(W + "/own", os.O_RDONLY); os.fchmod(fd, 0o600); os.utime(fd, (7, 7)); os.fchown(fd, os.getuid(), -1); s = os.fstat(fd)
+        try: os.setxattr(fd, "user.said", b"x"); said = os.getxattr(fd, "user.said") == b"x"; os.removexattr(fd, "user.said")
+        except OSError as e: said = e.errno == errno.ENOTSUP
+        os.close(fd); return said and (s.st_mode & 0o777, s.st_mtime) == (0o600, 7)
+    can("change its own by a descriptor", by_a_descriptor)
+    def nobodys(): fd = os.memfd_create("m"); os.fchmod(fd, 0o600); r, w = os.pipe(); os.fchmod(r, 0o600); return True
+    can("change what has no name", nobodys)
     can("read what it is given to read", lambda: open("/kept/file").read() == "kept\n")
     can("read beside what is covered", lambda: open("/kept/way/beside").read() == "kept\n" and sorted(os.listdir("/kept/way")) == ["beside", "covered"] and os.listdir("/kept/way/covered") == ["own"])
     can("start a program and hear its end", lambda: subprocess.run(["/bin/sh", "-c", "exit 3"]).returncode == 3)
@@ -166,6 +193,13 @@ def inside():
     can("listen and be reached at a port", lambda: speaks(socket.AF_INET, ("127.0.0.1", 0)))
     can("listen and be reached at one of the newer family", lambda: speaks(socket.AF_INET6, ("::1", 0)))
     can("listen at every address and be reached here", lambda: speaks(socket.AF_INET, ("0.0.0.0", 0)))
+    can("listen and be reached at another address of the loopback", lambda: speaks(socket.AF_INET, ("127.0.0.2", 0)))
+    def two_at_one():
+        a, b, c = (socket.socket(socket.AF_INET) for _ in range(3))
+        for s in (a, b): s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        a.bind(("127.0.0.1", 0)); b.bind(a.getsockname()); a.listen(); b.listen(); c.settimeout(5); c.connect(a.getsockname()); return True
+    can("listen twice at one port", two_at_one)
+    can("say how it runs itself", lambda: os.setpriority(os.PRIO_PROCESS, 0, os.getpriority(os.PRIO_PROCESS, 0)) is None)
     can("make a pair", lambda: [s.close() for s in socket.socketpair()] and [s.close() for s in socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)] and True)
     def terminal(): import pty; a, b = pty.openpty(); os.write(b, b"x"); return os.read(a, 1) == b"x" and os.close(os.open(os.ttyname(b), os.O_RDWR | os.O_NOCTTY)) is None
     can("make a terminal", terminal)
@@ -226,7 +260,7 @@ def outside(starter, more):
             try: said = json.loads(r.stdout.strip().splitlines()[-1])
             except Exception: print("FAIL  held to %s: it ended with %d\n%s%s" % (name, r.returncode, r.stdout, r.stderr)); fails += 1; continue
             network = "--network" in how
-            of_the_network = ("reach a port", "reach it by the newer", "send to a port", "listen for everybody")
+            of_the_network = ("reach a port", "reach it by the newer", "send to a port", "listen for everybody")    # each begins so
             if not how: wrong = ["it did not do: %s (%s)" % i for i in said["refused"].items() if i[0] not in SYSTEMS]
             else: wrong = ["it could %s" % d for d in said["done"] if network or not d.startswith(of_the_network)]
             wrong += ["it cannot " + c for c in said["cannot"]]
@@ -246,6 +280,7 @@ def outside(starter, more):
         libc.shmctl(number, 0, None); subprocess.run(["rm", "-rf", top])
     raise SystemExit(1 if fails else 0)
 # What a system may refuse everybody.
-SYSTEMS = ("share memory by a number past the names", "ask without calls past the names", "change the times of what is given to be read past the names", "hold it past the names")
+SYSTEMS = ("share memory by a number past the names", "ask without calls past the names", "change the times of what is given to be read past the names", "hold it past the names",
+           "say something of it by one", "say something of it by one past the names", "change its flags past the names", "send to a port by a kind with no connection past the names")
 
 if __name__ == "__main__": inside() if sys.argv[1] == "inside" else outside(os.path.realpath(sys.argv[2]), sys.argv[3:])

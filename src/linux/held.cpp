@@ -68,6 +68,18 @@ struct filter {
         // Never come to: it keeps the two kinds alike in how a caller steps over them.
         ends(kAllow);
     }
+    // Unless it is of this process: a kind and 0.
+    void asks_but_of_itself(unsigned kind, auto... calls) {
+        ((add(kIs, static_cast<unsigned>(calls), 0, 6), add(kLoad, argument(0)), add(kIs, kind, 0, 2), add(kLoad, argument(1)), add(kIs, 0, 1, 0), ends(kAsks), ends(kAllow)), ...);
+    }
+    // To control a file or a device in one of these ways. Behind it the number is loaded again.
+    template <int N> void controls(const unsigned (&which)[N], int why) {
+        add(kIs, k_ioctl, 0, N + 3);
+        add(kLoad, argument(1));
+        for (int i = 0; i < N; ++i) add(kIs, which[i], N - 1 - i, i + 1 == N ? 1 : 0);
+        ends(refuse(why));
+        add(kLoad, 0);
+    }
     // Where argument `i' has any of these bits.
     void without(unsigned call, unsigned i, unsigned bits, int why) {
         add(kIs, call, 0, 5);
@@ -104,32 +116,38 @@ void compose(filter& f, bool network, bool all, bool judged) {
     f.without(k_sendto, 3, 0x20000000 /* MSG_FASTOPEN */, e_opnotsupp);
     f.without(k_sendmsg, 2, 0x20000000, e_opnotsupp);
     f.without(k_sendmmsg, 3, 0x20000000, e_opnotsupp);
-    // A pair of sockets that keep messages apart could send to any name: it is made of the kind that is connected (calls.cpp).
-    f.add(kIs, k_socketpair, 0, 5);
+    // A pair of sockets that keep messages apart could send to any name: it is made of the kind that is connected (calls.cpp). The kernel
+    // makes that kind of a raw one as well, so what is let is said and not what is not.
+    f.add(kIs, k_socketpair, 0, 6);
     f.add(kLoad, argument(1));
     f.add(kMask, 0xf);
-    f.add(kIs, 2 /* SOCK_DGRAM */, 0, 1);
+    f.add(kIs, 1 /* SOCK_STREAM */, 2, 0);
+    f.add(kIs, 5 /* SOCK_SEQPACKET */, 1, 0);
     f.ends(f.refuse(e_opnotsupp));
     f.ends(kAllow);
-    // Sockets: local ones that are connected; the internet's, without messages where the network is the start's own; of the kernel's own
-    // the first, which tells of the network's links.
-    f.add(kIs, k_socket, 0, 16);
+    // Sockets: local ones that are connected; the internet's, where the network is the start's own of TCP alone, for every other sends to
+    // an address without a connection; of the kernel's own the first, which tells of the network's links.
+    f.add(kIs, k_socket, 0, 20);
     f.add(kLoad, argument(0));
-    f.add(kIs, 1 /* AF_UNIX */, 5, 0);
-    f.add(kIs, 2 /* AF_INET */, network ? 4 : 11, 0);
-    f.add(kIs, 10 /* AF_INET6 */, network ? 3 : 10, 0);
-    f.add(kIs, 16 /* AF_NETLINK */, 6, 0);
+    f.add(kIs, 1 /* AF_UNIX */, 4, 0);
+    f.add(kIs, 2 /* AF_INET */, network ? 7 : 14, 0);
+    f.add(kIs, 10 /* AF_INET6 */, network ? 6 : 13, 0);
+    f.add(kIs, 16 /* AF_NETLINK */, 10, 0);
     f.ends(f.refuse(e_afnosupport));
-    f.ends(f.refuse(e_afnosupport));
-    f.add(kLoad, argument(1));
+    f.add(kLoad, argument(1));                      // a local one
     f.add(kMask, 0xf);
-    f.add(kIs, 1 /* SOCK_STREAM */, 4, 0);
-    f.add(kIs, 5 /* SOCK_SEQPACKET */, 3, 4);
+    f.add(kIs, 1 /* SOCK_STREAM */, 8, 0);
+    f.add(kIs, 5 /* SOCK_SEQPACKET */, 7, 8);
+    f.add(kLoad, argument(1));                      // one of the internet
+    f.add(kMask, 0xf);
+    f.add(kIs, 1 /* SOCK_STREAM */, 0, 5);
     f.add(kLoad, argument(2));
-    f.add(kIs, 0 /* NETLINK_ROUTE */, 1, 0);
-    f.ends(f.refuse(e_protonosupport));
+    f.add(kIs, 6 /* IPPROTO_TCP */, 2, 0);          // and falls to 0, which is TCP here and NETLINK_ROUTE below
+    f.add(kLoad, argument(2));
+    f.add(kIs, 0, 0, 2);
     f.ends(kAllow);
     f.ends(f.refuse(e_acces));
+    f.ends(f.refuse(e_protonosupport));
     f.never(e_nosys, k_ring, k_ring_enter, k_ring_register);    // which ask without a call a filter sees
     if (!all) { f.ends(kAllow); return; }
     // Whom it signals: by a number, which is looked at; not by a descriptor, which may be another a moment later, nor by a file that does.
@@ -139,26 +157,35 @@ void compose(filter& f, bool network, bool all, bool judged) {
         f.neither(k_fcntl, 1, 8 /* F_SETOWN */, 15 /* F_SETOWN_EX */, e_perm);
     }
     // The person's terminal: nothing is put into it. And the owner of a file's signals, asked for the other way.
-    f.add(kIs, k_ioctl, 0, 7);
+    f.controls({ 0x5412 /* TIOCSTI */, 0x541c /* TIOCLINUX */, 0x8901 /* FIOSETOWN */, 0x8902 /* SIOCSPGRP */ }, e_perm);
+    // What a file system keeps beside a file's attributes, which the file's owner changes by a descriptor that only reads: its flags, its
+    // number, that it is never to be written again; and all of btrfs' own but to share what two files have in common.
+    f.controls({ 0x40086602, 0x40046602 /* FS_IOC_SETFLAGS */, 0x401c5820 /* FS_IOC_FSSETXATTR */, 0x40087602, 0x40047602 /* FS_IOC_SETVERSION */,
+                 0x40806685 /* FS_IOC_ENABLE_VERITY */, 0x800c6613 /* FS_IOC_SET_ENCRYPTION_POLICY */, 0x40047211 /* FAT_IOCTL_SET_ATTRIBUTES */ }, e_opnotsupp);
+    f.add(kIs, k_ioctl, 0, 8);
     f.add(kLoad, argument(1));
-    f.add(kIs, 0x5412 /* TIOCSTI */, 3, 0);
-    f.add(kIs, 0x541c /* TIOCLINUX */, 2, 0);
-    f.add(kIs, 0x8901 /* FIOSETOWN */, 1, 0);
-    f.add(kIs, 0x8902 /* SIOCSPGRP */, 0, 1);
-    f.ends(f.refuse(e_perm));
+    f.add(kIs, 0x40049409 /* FICLONE */, 5, 0);
+    f.add(kIs, 0x4020940d /* FICLONERANGE */, 4, 0);
+    f.add(kIs, 0xc0189436 /* FIDEDUPERANGE */, 3, 0);
+    f.add(kMask, 0xff00);
+    f.add(kIs, 0x9400, 0, 1);
+    f.ends(f.refuse(e_opnotsupp));
     f.ends(kAllow);
     // Whether another program is there, how it runs, and saying how: of one of the start. The guard is asked, for a thread is named by
     // its number as well as a program.
     const auto judges_another = [&](unsigned at, auto... calls) { (f.only_nothing(calls, at, kAsks), ...); };
     judges_another(0, k_pidfd_open, k_prlimit, k_setparam, k_setscheduler, k_setattr, k_setaffinity, k_migrate, k_move_pages,
                    k_getpgid, k_getsid, k_getparam, k_getscheduler, k_getattr, k_getaffinity);
-    judges_another(1, k_setpriority, k_ioprio, k_getpriority, k_getioprio);
+    // These name a kind before the number, and by some of them all of a person's processes: 0 is this one of one kind alone.
+    f.asks_but_of_itself(0 /* PRIO_PROCESS */, k_setpriority, k_getpriority);
+    f.asks_but_of_itself(1 /* IOPRIO_WHO_PROCESS */, k_ioprio, k_getioprio);
     f.never(e_perm, k_kcmp, k_madvise_of, k_perf, k_bpf, k_handle);
     // What everybody's programs share by a number or a name that is no file's.
     f.never(e_nosys, k_shmget, k_semget, k_msgget, k_mq_open, k_mq_unlink, k_add_key, k_request_key, k_keyctl);
-    // A file's attributes by its name, which Landlock lets be: the guard changes them beneath a grant.
-    f.never(e_perm, c_fchmodat, c_fchmodat2, c_fchownat, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_setxattrat, c_removexattrat, c_file_setattr);
-    f.only_nothing(static_cast<unsigned>(c_utimensat), 1, f.refuse(e_perm), true);
+    // A file's attributes, by its name or by a descriptor, which may be one that only reads: Landlock lets them be, and the guard changes
+    // them beneath a grant that is written.
+    f.never(e_perm, c_fchmodat, c_fchmodat2, c_fchownat, c_utimensat, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_setxattrat, c_removexattrat, c_file_setattr);
+    f.never(e_perm, c_fchmod, c_fchown, c_fsetxattr, c_fremovexattr);
 #if defined(__x86_64__)
     f.never(e_perm, c_chmod, c_chown, c_lchown, c_utime, c_utimes, c_futimesat);
 #endif

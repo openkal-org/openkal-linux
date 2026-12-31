@@ -53,7 +53,7 @@ constexpr okl_long kAlways[] = {
 #endif
 };
 // Where the kernel holds the program (held.h), what the guard is asked.
-constexpr okl_long kGuarded[] = { c_listen, c_socketpair };
+constexpr okl_long kGuarded[] = { c_listen, c_socketpair, c_fchmod, c_fchown, c_fsetxattr, c_fremovexattr };
 // Of the descriptors that are kept.
 constexpr where kKeeps[] = { { c_close, 0 }, { c_dup3, 1 },
 #if defined(__x86_64__)

@@ -109,6 +109,17 @@ constexpr bool changes_attributes(okl_long n) {
     if (n == c_chdir && !failed(r)) is_here(p.by, p.at);
     return r;
 }
+// The same of a file this program has open, which may be of a grant that is only read.
+okl_long of_descriptor(okl_long n, okl_long* x) {
+    if (shared().guarded != 2) return as_it_is(n, x);
+    const int fd = static_cast<int>(x[0]);
+    if (fd < 0) return -e_badf;
+    if (n == c_fsetxattr) return guarded_change(c_setxattr, "", x, fd);
+    if (n == c_fremovexattr) return guarded_change(c_removexattr, "", x, fd);
+    // As the forms with a name have it: what is asked for is their third.
+    const okl_long y[6] = { fd, 0, n == c_fchmod || n == c_fchown ? x[1] : x[2], n == c_fchown ? x[2] : n == c_fchownat ? x[3] : 0, 0, 0 };
+    return guarded_change(n == c_fchmod || n == c_fchmodat2 ? c_fchmodat : n == c_fchown ? c_fchownat : n, "", y, fd);
+}
 bool empty(okl_long name) { return there(name, 1) && *name_in(name) == 0; }
 bool starts_with(const char* s, const char* with) {
     while (*with != 0 && *s == *with) ++s, ++with;
@@ -683,15 +694,15 @@ okl_long answer(okl_long n, okl_long* x, interrupted* by) {
         case c_mkdirat: case c_mknodat: case c_unlinkat: return with(n, x, 0, 1, last::itself, true);
         case c_fchmodat:  x[3] = 0; return with(n, x, 0, 1, last::followed, true);
         case c_fchmodat2:
-            if ((x[3] & kEmptyName) != 0 && empty(x[1])) return shared().guarded == 2 ? ask(c_fchmod, x[0], x[2]) : as_it_is(n, x);
+            if ((x[3] & kEmptyName) != 0 && empty(x[1])) return of_descriptor(n, x);
             return with(n, x, 0, 1, (x[3] & kNoFollow) != 0 ? last::kept : last::followed, true);
         case c_fchownat:
-            if ((x[4] & kEmptyName) != 0 && empty(x[1])) return shared().guarded == 2 ? ask(c_fchown, x[0], x[2], x[3]) : as_it_is(n, x);
+            if ((x[4] & kEmptyName) != 0 && empty(x[1])) return of_descriptor(n, x);
             return with(n, x, 0, 1, (x[4] & kNoFollow) != 0 ? last::kept : last::followed, true);
         case c_utimensat:
-            if (x[1] != 0 && shared().guarded == 2 && (x[3] & kEmptyName) != 0 && empty(x[1])) x[1] = 0, x[3] = 0;
-            if (x[1] == 0 || ((x[3] & kEmptyName) != 0 && empty(x[1]))) return as_it_is(n, x);
+            if (x[1] == 0 || ((x[3] & kEmptyName) != 0 && empty(x[1]))) return of_descriptor(n, x);
             return with(n, x, 0, 1, (x[3] & kNoFollow) != 0 ? last::kept : last::followed, true);
+        case c_fchmod: case c_fchown: case c_fsetxattr: case c_fremovexattr: return of_descriptor(n, x);
         case c_renameat:  return two(c_renameat2, x[0], x[1], x[2], x[3], 0, last::itself);
         case c_renameat2: return two(n, x[0], x[1], x[2], x[3], x[4], last::itself);
         case c_linkat:

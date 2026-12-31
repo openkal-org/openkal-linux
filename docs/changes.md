@@ -8,6 +8,7 @@ Newest first, as the README kept them before it was shortened; the README states
 7.28). Until here such a start had names alone. From Linux 6.2, on Android from release 16 where the kernel has Landlock,
 `KAL_SPAWN_CONFINE` with names, `KAL_PROCESS_PROP_CONFINE_PROGRAMS` and a network of its own are offered, and the kernel is what
 holds the program. The [design notes](design.md#a-boundary-where-there-is-no-namespace) say how, and what such a program does not have.
+What it cannot do is tried in `tests/linux/programs/held.py`, as programs do it and past whoever finds them their names.
 
 **A directory that may only be read takes no place in the table of what is kept of a tree** (`src/rights.cpp`). The table has 64, for
 a record and for a tree that does not change; the 65th directory of a start that is only read was refused, or came without its rights.

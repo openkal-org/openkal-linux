@@ -47,7 +47,7 @@ okl_long again(auto&& call) {
 // ── in the guard ───────────────────────────────────────────────────────────────────────
 
 struct who { int pid; unsigned user, group; };
-struct listener { okl_u64 node; unsigned short port; bool by_the_older; };
+struct listener { okl_u64 node; unsigned short port; bool by_the_older; unsigned char at[4]; };    // `at': the last four of its address
 struct member { int pid; okl_u64 begun; };
 struct nameless { okl_u64 node; unsigned char bytes; char name[108]; };
 
@@ -134,16 +134,20 @@ bool lies_at(okl_long fd, char* out) {
     out[n] = 0;
     return out[0] == '/';
 }
-// The grant that holds a place: the longest; nullptr: none does.
+// Whether `place' is `at', of `n' bytes, or lies beneath it.
+bool is_in(const char* place, const char* at, okl_uptr n) {
+    for (okl_uptr i = 0; i < n; ++i) if (place[i] != at[i]) return false;
+    return n == 0 || place[n] == '/' || place[n] == 0;
+}
+// The grant that holds a place: the longest; nullptr: none does, or what it has there is covered by another (held.h).
 const auto* grant_of(const char* place) {
     decltype(&g->all[0]) best = nullptr;
     for (okl_u32 i = 0; i < g->count; ++i) {
-        const char* const from = g_text + g->all[i].at;
         const okl_uptr n = g->all[i].n;
-        bool is = true;
-        for (okl_uptr k = 0; is && k < n; ++k) is = place[k] == from[k];
-        if (is && (n == 0 || place[n] == '/' || place[n] == 0) && (best == nullptr || n >= best->n)) best = &g->all[i];
+        if (is_in(place, g_text + g->all[i].at, n) && (best == nullptr || n >= best->n)) best = &g->all[i];
     }
+    for (okl_u32 i = 0; best != nullptr && i < g->parts.count; ++i)
+        if (const auto& part = g->parts.all[i]; best->n < part.n && is_in(place, g->parts.text + part.at, part.n)) best = nullptr;
     return best;
 }
 
@@ -179,14 +183,25 @@ bool of_here(const char* a, okl_long size, unsigned short& port, bool& any, bool
     return false;
 }
 
+// The last four bytes of an address: all that tells those of the loopback apart, with whether it is one of the older family. None in
+// particular is the first of the loopback's.
+constexpr unsigned char kFirst[4] = { 127, 0, 0, 1 }, kFirstOfNewer[4] = { 0, 0, 0, 1 };
+void end_of(const char* a, bool any, bool older, unsigned char (&at)[4]) {
+    copy(at, any ? older ? kFirst : kFirstOfNewer : *reinterpret_cast<const unsigned short*>(a) == kOlder ? reinterpret_cast<const internet*>(a)->at : reinterpret_cast<const internet6*>(a)->at + 12, 4);
+}
+bool alike(const unsigned char (&a)[4], const unsigned char (&b)[4]) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3]; }
+
 okl_u64 node_of(okl_long fd) {
     kstat st{};
     return failed(kfstat(fd, &st)) ? 0 : st.ino;
 }
 // WHO LISTENS AT A PORT is in the kernel's list by the number of the socket. A port that a program of the start gave back may be somebody
-// else's by now. Where the system does not show the list, as Android, what was written down is believed.
+// else's by now; and somebody else's may listen at the same one beside it, where both let that (SO_REUSEPORT), and the kernel says which
+// of them is reached. Where the system does not show the list, as Android, what was written down is believed.
 bool still_listens(const listener& l) {
     static constexpr const char* lists[] = { "/proc/net/tcp", "/proc/net/tcp6" };
+    const auto ours = [](okl_u64 node) { for (const listener& one : g->listeners) if (one.node == node) return true; return false; };
+    bool found = false;
     for (const char* list : lists) {
         const okl_long fd = kopenat(at_fdcwd, as(list), o_rdonly | o_cloexec);
         if (failed(fd)) return true;
@@ -204,18 +219,30 @@ bool still_listens(const listener& l) {
                 const char* const end = b + i;
                 line = i + 1;
                 int field = 0;
-                okl_u64 port = 0, node = 0, how = 0;
+                okl_u64 port = 0, node = 0, how = 0, end_of_it = 0;
+                bool    older = list == lists[0];
                 while (s < end) {
                     while (s < end && *s == ' ') ++s;
                     const char* const from = s;
                     while (s < end && *s != ' ') ++s;
                     const auto hex = [&](const char* p) { okl_u64 v = 0; for (; p < s; ++p) v = v * 16 + static_cast<okl_u64>(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10); return v; };
-                    if (field == 1) { const char* p = s; while (p > from && p[-1] != ':') --p; port = hex(p); }
+                    if (field == 1) {
+                        const char* p = s;
+                        while (p > from && p[-1] != ':') --p;
+                        port = hex(p);
+                        // Four bytes at a time, each time as a number of this machine's; before the last four, what marks an older one.
+                        const auto four = [&](const char* q) { okl_u64 v = 0; for (int k = 0; k < 8; ++k) v = v * 16 + static_cast<okl_u64>(q[k] <= '9' ? q[k] - '0' : (q[k] | 32) - 'a' + 10); return v; };
+                        if (p - 9 >= from) end_of_it = four(p - 9);
+                        if (p - 17 >= from) older = four(p - 17) == 0xffff0000u;
+                    }
                     else if (field == 3) how = hex(from);
                     else if (field == 9) for (const char* p = from; p < s; ++p) node = node * 10 + static_cast<okl_u64>(*p - '0');
                     ++field;
                 }
-                if (how == 0x0a && port == l.port && node == l.node) { ask(nr_close, fd); return true; }
+                if (how != 0x0a || port != l.port) continue;
+                const unsigned char at[4] = { static_cast<unsigned char>(end_of_it), static_cast<unsigned char>(end_of_it >> 8), static_cast<unsigned char>(end_of_it >> 16), static_cast<unsigned char>(end_of_it >> 24) };
+                if (node == l.node) found = true;
+                else if (older == l.by_the_older && alike(at, l.at) && !ours(node)) { ask(nr_close, fd); return false; }
             }
             left = all - line;
             if (left == static_cast<okl_long>(sizeof b)) left = 0;
@@ -223,7 +250,7 @@ bool still_listens(const listener& l) {
         }
         ask(nr_close, fd);
     }
-    return false;
+    return found;
 }
 
 okl_long binds(okl_long fd, question& q) {
@@ -277,7 +304,9 @@ okl_long listens(okl_long fd, const question& q) {
     }
     const okl_long r = ask(nr_listen, fd, q.x[0]);
     if (!failed(r) && port != 0) {
-        g->listeners[g->next_listener] = { node_of(fd), port, older };
+        listener& l = g->listeners[g->next_listener];
+        l = { node_of(fd), port, older, {} };
+        end_of(a, any, older, l.at);
         g->next_listener = (g->next_listener + 1) % kListeners;
     }
     return r;
@@ -323,11 +352,17 @@ okl_long connects(okl_long fd, question& q) {
     unsigned short port = 0;
     bool any = false, older = false;
     if (!of_here(q.text, q.bytes, port, any, older)) return -e_netunreach;
+    unsigned char to[4];
+    end_of(q.text, any, older, to);
     for (int back = 1; back <= kListeners; ++back) {
         const listener& l = g->listeners[(g->next_listener - back + kListeners) % kListeners];
-        if (l.port != port || l.node == 0 || !still_listens(l)) continue;
-        // One of the newer family that has the older's as well is at the older's address here, by whichever it is asked for.
-        if (family == kNewer && !older && l.by_the_older) {
+        if (l.port != port || l.node == 0) continue;
+        // At the address that is asked for, and at no other of the loopback: somebody else may listen there at the same port. One of the
+        // newer family that has the older's as well is at the older's first address here, by whichever it is asked for.
+        const bool by_the_other = family == kNewer && !older && l.by_the_older;
+        if (by_the_other ? !alike(l.at, kFirst) : older != l.by_the_older || !alike(l.at, to)) continue;
+        if (!still_listens(l)) continue;
+        if (by_the_other) {
             auto* v = reinterpret_cast<internet6*>(q.text);
             for (int i = 0; i < 16; ++i) v->at[i] = i == 10 || i == 11 ? 0xff : i == 12 ? 127 : i == 15;
         }
@@ -469,17 +504,21 @@ okl_long lists(const question& q) {
     return -e_acces;
 }
 
-okl_long changes(question& q) {
+// `given': a file the program has open; otherwise the one of the name. Of one that has no name any more, and of what never had one, a
+// pipe or memory, nobody else has the attributes.
+okl_long changes(question& q, okl_long given) {
     const okl_long call = q.x[0];
     const bool the_link = call == c_lsetxattr || call == c_lremovexattr || (q.x[5] & 0x100 /* AT_SYMLINK_NOFOLLOW */) != 0;
-    const okl_long fd = kopenat(at_fdcwd, as(q.text), o_path | o_cloexec | (the_link ? static_cast<okl_long>(o_nofollow) : 0));
+    const okl_long fd = given >= 0 ? given : kopenat(at_fdcwd, as(q.text), o_path | o_cloexec | (the_link ? static_cast<okl_long>(o_nofollow) : 0));
     if (failed(fd)) return fd;
     char place[kName], link[40];
-    okl_long r = -e_noent;
-    if (const auto* const by = lies_at(fd, place) ? grant_of(place) : nullptr; by != nullptr) {
+    okl_long r = given >= 0 ? -e_perm : -e_noent;
+    kstat is{};
+    const bool lies = lies_at(fd, place), nobodys = given >= 0 && (!lies || (!failed(kfstat(fd, &is)) && is.nlink == 0));
+    if (const auto* const by = lies ? grant_of(place) : nullptr; by != nullptr || nobodys) {
         text(link, sizeof link) << "/proc/self/fd/" << static_cast<okl_u64>(fd);
         const char* const more = q.text + length(q.text) + 1;
-        if (by->read_only != 0) r = -e_rofs;
+        if (!nobodys && by->read_only != 0) r = -e_rofs;
         else if (call == c_fchmodat || call == c_fchmodat2) r = the_link ? -e_opnotsupp : ask(c_fchmodat, at_fdcwd, as(link), q.x[1] & 07777);
         else if (call == c_fchownat) r = ask(c_fchownat, fd, as(""), q.x[1], q.x[2], at_empty_path);
         else if (call == c_utimensat) r = ask(c_utimensat, the_link ? fd : at_fdcwd, the_link ? as("") : as(link), q.x[1] != 0 ? as(more) : 0, the_link ? at_empty_path : 0);
@@ -488,7 +527,7 @@ okl_long changes(question& q) {
         else if (call == c_removexattr) r = ask(c_removexattr, as(link), as(more));
         else r = -e_nosys;
     }
-    ask(nr_close, fd);
+    if (given < 0) ask(nr_close, fd);
     return r;
 }
 
@@ -551,7 +590,7 @@ void says(okl_long to, okl_long result, okl_long fd) {
                 // The other end of a terminal, by the end the program has.
                 case what::opens_terminal: made = fds[1] < 0 ? -e_badf : ask(nr_ioctl, fds[1], 0x5441 /* TIOCGPTPEER */, q.x[0] | o_cloexec | 0400 /* O_NOCTTY */); r = failed(made) ? made : 0; break;
                 case what::lists:      made = lists(q); r = failed(made) ? made : 0; break;
-                case what::changes:    r = changes(q); break;
+                case what::changes:    r = changes(q, fds[1]); break;
                 default: break;
             }
             if (!done) says(fds[0], r, made);
@@ -736,7 +775,7 @@ okl_long guarded_listing(const char* name, okl_long flags) {
     if (fd >= 0 && (flags & o_cloexec) == 0) ask(nr_fcntl, fd, f_setfd, 0);
     return fd >= 0 ? fd : -e_acces;
 }
-okl_long guarded_change(okl_long call, const char* name, const okl_long* x) {
+okl_long guarded_change(okl_long call, const char* name, const okl_long* x, okl_long descriptor) {
     question q;
     q.of = what::changes;
     okl_uptr n = length(name) + 1;
@@ -759,7 +798,7 @@ okl_long guarded_change(okl_long call, const char* name, const okl_long* x) {
     }
     if (!fits) return -e_nospc;
     q.bytes = static_cast<okl_u32>(n);
-    return asks(q, -1);
+    return asks(q, descriptor);
 }
 
 // A TERMINAL THIS PROGRAM MADE: the names of the others are the person's, so none is opened by its name. The end this program holds is asked

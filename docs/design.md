@@ -123,7 +123,7 @@ application ask for it from release 16 on, where its kernel has Landlock; the co
 | Part | What it does |
 |---|---|
 | Landlock | what is opened, made, moved, started and removed lies beneath a grant, with its rights |
-| a filter | refuses what Landlock does not know: to connect, to signal another program, to change a file's attributes by its name, and what is shared by a number instead of a file |
+| a filter | refuses what Landlock does not know: to connect, to signal another program, to change a file's attributes, by its name or by a descriptor that may only read, sockets that send to an address without a connection, and what is shared by a number instead of a file |
 | the guard | a process of the start that is held to nothing, and does for a program what concerns the start alone |
 
 The guard is asked over a socket every program of the start has, and by the kernel about a signal, which the program
