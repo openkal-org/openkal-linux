@@ -56,6 +56,9 @@ inline constexpr okl_uptr kOrderBytes = okl_uptr{1} << 20;   // reserved; what i
 
 // Which of names, confine, network and images a start may ask for where this program runs.
 okl_u32 available();
+// Whether a confined program uses a directory it is sent: one that is held by what it is shown does, and one that the kernel holds to
+// places (Landlock) does not.
+bool takes_directories();
 #if defined(OKL_LINUX_PROGRAMS)
 // Whether this image has to start what the system lets nobody here start: a file that did not come with the system or the application.
 bool starts_what_the_system_refuses();

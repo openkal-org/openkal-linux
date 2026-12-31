@@ -12,6 +12,9 @@ holds the program. The [design notes](design.md#a-boundary-where-there-is-no-nam
 **A directory that may only be read takes no place in the table of what is kept of a tree** (`src/rights.cpp`). The table has 64, for
 a record and for a tree that does not change; the 65th directory of a start that is only read was refused, or came without its rights.
 
+**`KAL_CONN_PROP_DIRS_CONFINED`** is claimed where there is a namespace: a confined program uses a directory it is sent. Where Landlock holds it
+nobody can let it.
+
 **A machine's first program registers what starts other files** (`begins <bytes> <path>`, `src/first.cpp`): a file of the machine's that
 begins with these bytes is started by the program at the path, as the kernel starts a script by what it names.
 

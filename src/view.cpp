@@ -555,6 +555,10 @@ okl_long copy_of(const char* name, okl_long flags) {
     return sys(nr_open_tree, at_fdcwd, as(name), 1 /* OPEN_TREE_CLONE */ | o_cloexec | flags);
 }
 
+bool takes_directories() {
+    const way w = chosen();
+    return w == own_way || w == helped;
+}
 okl_u32 available() {
     const way w = chosen();
 #if defined(OKL_LINUX_PROGRAMS)
