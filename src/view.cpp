@@ -480,7 +480,7 @@ namespace okl::view {
 // made (`F'), so it is run by programs that cannot reach its name. The entries last
 // as long as the list is mounted, which is where every program looks for it; it is
 // read-only there. The descriptor is the list's.
-okl_long register_images(const char* loader) {
+okl_long register_images(const char* loader, const char* const* also, int count) {
     const okl_long kind = sys(okl::nr_fsopen, as("binfmt_misc"), 1 /* CLOEXEC */);
     if (failed(kind)) return refused(kind);
     okl_long r = sys(okl::nr_fsconfig, kind, 6 /* CREATE */, 0, 0, 0);
@@ -498,6 +498,7 @@ okl_long register_images(const char* loader) {
         l << e << loader << "\1F";
         if (r == 0) r = l.ok ? okl::write_text(list, "register", line) : -okl::e_opnotsupp;
     }
+    for (int i = 0; i < count && r == 0; ++i) r = okl::write_text(list, "register", also[i]);
     if (r == 0) r = read_only(list, "", okl::at_empty_path);
     if (r == 0) return list;
     sys(okl::nr_close, list);

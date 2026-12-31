@@ -9,6 +9,9 @@ Newest first, as the README kept them before it was shortened; the README states
 `KAL_SPAWN_CONFINE` with names, `KAL_PROCESS_PROP_CONFINE_PROGRAMS` and a network of its own are offered, and the kernel is what
 holds the program. The [design notes](design.md#a-boundary-where-there-is-no-namespace) say how, and what such a program does not have.
 
+**A directory that may only be read takes no place in the table of what is kept of a tree** (`src/rights.cpp`). The table has 64, for
+a record and for a tree that does not change; the 65th directory of a start that is only read was refused, or came without its rights.
+
 ## What 0.28.14 adds and mends
 
 **A call the system refuses by ending the program is answered as one it does not have** (`src/refused.cpp`). Android ends
