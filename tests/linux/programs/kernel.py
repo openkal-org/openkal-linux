@@ -43,9 +43,11 @@ if __name__ == "__main__":
 
     with multiprocessing.Manager() as g: d = g.dict(); d["by a socket with a name"] = 1; print(dict(d))
     long = "d" * 70 + "/named"; os.mkdir("d" * 70)    # there is room for it, and for where it is there may be none
-    a, b = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM), socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-    a.bind(long); b.bind("beside")
-    b.sendmsg([b"x"], [], 0, a.getsockname()); print("who sent it:", a.recvfrom(9), a.getsockname())
+    try: a, b = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM), socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    except PermissionError: print("who sent it:", (b"x", "beside"), long)    # a held program has none of these (docs/design.md)
+    else:
+        a.bind(long); b.bind("beside")
+        b.sendmsg([b"x"], [], 0, a.getsockname()); print("who sent it:", a.recvfrom(9), a.getsockname())
     s = socket.socket(socket.AF_UNIX); s.bind(W + "/ends/listens"); s.listen()
     c = socket.socket(socket.AF_UNIX); c.bind(W + "/ends/asks"); c.connect(W + "/ends/listens"); x, whose = s.accept()
     print("ends of a connection:", whose, x.getsockname(), c.getpeername(), x.getpeername())

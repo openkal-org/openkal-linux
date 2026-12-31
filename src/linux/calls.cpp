@@ -8,6 +8,7 @@
 #include "direct.h"
 #include "ready.h"
 #include "untold.h"
+#include "held.h"
 
 namespace okl::lnx {
 namespace {
@@ -83,6 +84,10 @@ unsigned kind_of(const char* outside, okl_long how = kNoFollow) {    // 0: there
 }
 bool only_read(const place& p) { return p.read_only || leads_to_read_only(p.at); }
 
+// What the kernel refuses a held program by a name (held.cpp).
+constexpr bool changes_attributes(okl_long n) {
+    return n == c_fchmodat || n == c_fchmodat2 || n == c_fchownat || n == c_utimensat || n == c_setxattr || n == c_lsetxattr || n == c_removexattr || n == c_lremovexattr;
+}
 // `x[at]' is a name beneath the descriptor `x[beneath]'; -1: beneath where the program is.
 [[gnu::noinline]] okl_long with(okl_long n, okl_long* x, int beneath, int at, last how, bool writes) {
     if (!name_there(x[at])) return -e_fault;
@@ -97,13 +102,29 @@ bool only_read(const place& p) { return p.read_only || leads_to_read_only(p.at);
         if (how == last::itself) return failed(r) ? -e_rofs : -e_exist;
         return failed(r) ? r : -e_rofs;
     }
+    if (shared().guarded == 2 && changes_attributes(n)) return guarded_change(n, p.at, x);
     if (beneath >= 0) x[beneath] = at_fdcwd;
     x[at] = as(p.at);
     const okl_long r = as_it_is(n, x);
     if (n == c_chdir && !failed(r)) is_here(p.by, p.at);
     return r;
 }
+// The same of a file this program has open, which may be of a grant that is only read.
+okl_long of_descriptor(okl_long n, okl_long* x) {
+    if (shared().guarded != 2) return as_it_is(n, x);
+    const int fd = static_cast<int>(x[0]);
+    if (fd < 0) return -e_badf;
+    if (n == c_fsetxattr) return guarded_change(c_setxattr, "", x, fd);
+    if (n == c_fremovexattr) return guarded_change(c_removexattr, "", x, fd);
+    // As the forms with a name have it: what is asked for is their third.
+    const okl_long y[6] = { fd, 0, n == c_fchmod || n == c_fchown ? x[1] : x[2], n == c_fchown ? x[2] : n == c_fchownat ? x[3] : 0, 0, 0 };
+    return guarded_change(n == c_fchmod || n == c_fchmodat2 ? c_fchmodat : n == c_fchown ? c_fchownat : n, "", y, fd);
+}
 bool empty(okl_long name) { return there(name, 1) && *name_in(name) == 0; }
+bool starts_with(const char* s, const char* with) {
+    while (*with != 0 && *s == *with) ++s, ++with;
+    return *with == 0;
+}
 
 [[gnu::noinline]] okl_long open_(okl_long directory, okl_long name, okl_long flags, okl_long mode, interrupted* by) {
     if (!name_there(name)) return -e_fault;
@@ -122,6 +143,8 @@ bool empty(okl_long name) { return there(name, 1) && *name_in(name) == 0; }
     const bool changes = (flags & writes) != 0 || (flags & (cut | create)) != 0, may_end = by != nullptr && by->held != nullptr;
     for (bool again = false;; again = true) {
         const bool refused = changes && only_read(p);
+        if (shared().guarded == 2 && starts_with(p.at, "/dev/pts/") && p.at[9] >= '0' && p.at[9] <= '9')
+            if (const okl_long given = own_terminal(p.at, flags); given != -e_acces) return given;
         const unsigned kind = refused || may_end ? kind_of(p.at, again ? 0 : kNoFollow) : 0;
         if (follows && !again && kind == kLink) {
             if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
@@ -146,6 +169,10 @@ bool empty(okl_long name) { return there(name, 1) && *name_in(name) == 0; }
             if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
             continue;
         }
+        if (r == -e_acces && shared().guarded == 2 && starts_with(p.at, "/proc/"))
+            if (const okl_long given = guarded_proc(p.at, flags); given != -e_acces) return given;
+        if (r == -e_acces && shared().guarded == 2 && (flags & writes) == 0 && kind_of(p.at, 0) == kFolder)
+            if (const okl_long given = guarded_listing(p.at, flags); given != -e_acces) { is_of(given, p.by, p.at); return given; }
         if (r == -e_acces && (flags & writes) == 0) return untold_file(p.at, flags);
         is_of(r, p.by, p.at);
         return r;
@@ -338,6 +365,16 @@ struct address {
     const okl_long r = address_of(x[at], x[at + 1], made, to);
     if (failed(r)) return r;
     if (r == 0) x[at] = as(&to.a), x[at + 1] = to.size;
+    if (shared().guarded != 0 && n != c_sendto && x[at + 1] >= static_cast<okl_long>(kHead) && x[at + 1] <= 128 && there(x[at], static_cast<okl_uptr>(x[at + 1]))) {
+        if (made && shared().network != 0 && reinterpret_cast<const named*>(x[at])->family != kUnix) return guarded_bind(x[0], reinterpret_cast<const void*>(x[at]), x[at + 1]);
+        if (!made) {
+            const okl_long how = ask(nr_fcntl, x[0], 3 /* F_GETFL */);
+            if (failed(how)) return how;
+            const bool may_wait = (how & 04000 /* O_NONBLOCK */) == 0;
+            if (may_wait) let_signals(by);
+            return guarded_connect(x[0], reinterpret_cast<const void*>(x[at]), x[at + 1], may_wait);
+        }
+    }
     if (made) return as_it_is(n, x);
     if (r == 0) {
         if (by == nullptr || to.directory >= 0) { let_signals(by); return as_it_is(n, x); }
@@ -642,7 +679,7 @@ okl_long to_who_one_is(okl_long n, const okl_long* x) {
 
 okl_long answer(okl_long n, okl_long* x, interrupted* by) {
     const int kept = shared().kept;
-    const auto is_kept = [&](okl_long fd) { return static_cast<int>(fd) == kept || static_cast<int>(fd) == kept + 1; };
+    const auto is_kept = [&](okl_long fd) { return static_cast<int>(fd) >= kept && static_cast<int>(fd) < kept + kKept; };
     switch (n) {
         case c_openat:   return open_(x[0], x[1], x[2], x[3], by);
         case c_newfstatat: return stat_(x[0], x[1], x[2], x[3]);
@@ -657,14 +694,15 @@ okl_long answer(okl_long n, okl_long* x, interrupted* by) {
         case c_mkdirat: case c_mknodat: case c_unlinkat: return with(n, x, 0, 1, last::itself, true);
         case c_fchmodat:  x[3] = 0; return with(n, x, 0, 1, last::followed, true);
         case c_fchmodat2:
-            if ((x[3] & kEmptyName) != 0 && empty(x[1])) return as_it_is(n, x);
+            if ((x[3] & kEmptyName) != 0 && empty(x[1])) return of_descriptor(n, x);
             return with(n, x, 0, 1, (x[3] & kNoFollow) != 0 ? last::kept : last::followed, true);
         case c_fchownat:
-            if ((x[4] & kEmptyName) != 0 && empty(x[1])) return as_it_is(n, x);
+            if ((x[4] & kEmptyName) != 0 && empty(x[1])) return of_descriptor(n, x);
             return with(n, x, 0, 1, (x[4] & kNoFollow) != 0 ? last::kept : last::followed, true);
         case c_utimensat:
-            if (x[1] == 0 || ((x[3] & kEmptyName) != 0 && empty(x[1]))) return as_it_is(n, x);
+            if (x[1] == 0 || ((x[3] & kEmptyName) != 0 && empty(x[1]))) return of_descriptor(n, x);
             return with(n, x, 0, 1, (x[3] & kNoFollow) != 0 ? last::kept : last::followed, true);
+        case c_fchmod: case c_fchown: case c_fsetxattr: case c_fremovexattr: return of_descriptor(n, x);
         case c_renameat:  return two(c_renameat2, x[0], x[1], x[2], x[3], 0, last::itself);
         case c_renameat2: return two(n, x[0], x[1], x[2], x[3], x[4], last::itself);
         case c_linkat:
@@ -715,12 +753,16 @@ okl_long answer(okl_long n, okl_long* x, interrupted* by) {
         case c_ioctl: return control(x);
         case c_close_range: {
             const auto from = static_cast<unsigned>(x[0]), to = static_cast<unsigned>(x[1]), one = static_cast<unsigned>(kept);
-            if (from > one + 1 || to < one) return as_it_is(n, x);
+            if (from >= one + kKept || to < one) return as_it_is(n, x);
             okl_long r = 0;
             if (from < one) r = ask(n, from, one - 1, x[2]);
-            if (!failed(r) && to > one + 1) r = ask(n, one + 2, to, x[2]);
+            if (!failed(r) && to >= one + kKept) r = ask(n, one + kKept, to, x[2]);
             return r;
         }
+        // Asked here where the kernel holds the program (held.h).
+        case c_listen: return shared().guarded != 0 ? guarded_listen(x[0], x[1]) : as_it_is(n, x);    // an image asks this of every start with names
+        // A pair that keeps messages apart: of the kind that is connected, which sends to nobody else.
+        case c_socketpair: if (x[0] == kUnix && (x[1] & 0xf) == 2 /* SOCK_DGRAM */) x[1] = (x[1] & ~okl_long{0xf}) | 5 /* SOCK_SEQPACKET */; return as_it_is(n, x);
         case c_setuid: case c_setgid: case c_setreuid: case c_setregid: case c_setresuid: case c_setresgid: return to_who_one_is(n, x);
 #if defined(__x86_64__)
         case c_open:   return open_(at_fdcwd, x[0], x[1], x[2], by);

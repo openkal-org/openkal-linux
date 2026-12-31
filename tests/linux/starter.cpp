@@ -1,7 +1,8 @@
 // A start with names, on a system that gives no namespaces (src/linux/program.h).
 //
-//     starter [--android <release>] [<name>=<directory>[:ro]]... -- <program> <arguments>...
+//     starter [--android <release>] [--confined] [--network] [<name>=<directory>[:ro]]... -- <program> <arguments>...
 //     starter --beside <program>     the program, with the caller's names, while other contexts are begun
+//     starter [--android <release>] --itself <program> <arguments>...    the program under that filter, begun by the kernel
 //     starter --keep [<name>=<directory>]... -- <program> <arguments>...
 //                                    in a unit that keeps its programs, which is ended when two are in it
 //
@@ -168,6 +169,10 @@ extern "C" int main(int argc, char** argv, char** envp) {
         hold_to(release);
         i += 2;
     }
+    if (i + 1 < argc && okl::equal(argv[i], "--itself")) {
+        const okl_long r = okl::sys(okl::nr_execve, reinterpret_cast<okl_long>(argv[i + 1]), reinterpret_cast<okl_long>(argv + i + 1), reinterpret_cast<okl_long>(envp));
+        ends("the program was not begun", r);
+    }
     kal_dir root{};
     bool found = false;
     for (kal_uintptr k = 0; k < kal_fs_preopen_count() && !found; ++k) {
@@ -179,6 +184,10 @@ extern "C" int main(int argc, char** argv, char** envp) {
     if (i + 1 < argc && okl::equal(argv[i], "--beside")) return with_others_begun(root, argv[i + 1]);
     const bool keep = i < argc && okl::equal(argv[i], "--keep");
     if (keep && ++i && (kal_props(KAL_IFACE_PROCESS) & KAL_PROCESS_PROP_KEEP_UNIT) == 0) ends("no unit is kept here", 0);
+    kal_uintptr also = 0;
+    for (; i < argc && (okl::equal(argv[i], "--confined") || okl::equal(argv[i], "--network")); ++i) also |= argv[i][2] == 'c' ? kal_uintptr{KAL_SPAWN_CONFINE} : kal_uintptr{KAL_SPAWN_OWN_NETWORK};
+    if ((also & KAL_SPAWN_CONFINE) != 0 && (kal_props(KAL_IFACE_PROCESS) & (KAL_PROCESS_PROP_CONFINE | KAL_PROCESS_PROP_CONFINE_PROGRAMS)) != (KAL_PROCESS_PROP_CONFINE | KAL_PROCESS_PROP_CONFINE_PROGRAMS))
+        ends("no program is held here", 0);
     static kal_preopen grants[32];
     kal_uintptr count = 0;
     const char* here = "/";
@@ -220,7 +229,7 @@ extern "C" int main(int argc, char** argv, char** envp) {
         if (holds && argv[i][l] == '/') from = grants[k].dir, longest = l, program = argv[i] + l + 1;
     }
     kal_job unit{};
-    kal_spawn how{ from, work, keep ? &unit : nullptr, grants, count, KAL_SPAWN_GRANT_NAMES | (keep ? kal_uintptr{KAL_SPAWN_KEEP_UNIT} : 0) };
+    kal_spawn how{ from, work, keep ? &unit : nullptr, grants, count, KAL_SPAWN_GRANT_NAMES | (keep ? kal_uintptr{KAL_SPAWN_KEEP_UNIT} : 0) | also };
     kal_process p{};
     if (const int r = kal_process_spawn(&how, program, okl::length(program), words, lengths, n, const_cast<const char**>(envp), theirs, m, nullptr, &p); r != kal_ok) ends(argv[i], r);
     if (keep) return ends_with_its_unit(unit, p);

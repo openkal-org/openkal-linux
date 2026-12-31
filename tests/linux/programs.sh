@@ -2,9 +2,10 @@
 # Linux programs as they are, on a system that gives no namespaces (src/linux/program.h): each case runs a program of this computer
 # twice, by itself and with names of its own, and what it writes and how it ends is the same.
 #
-#   tests/linux/programs.sh <starter> [<release of Android>|none]... [-- <case>...]
+#   tests/linux/programs.sh <starter> [<release of Android>|none|held]... [-- <case>...]
 #
-# <starter> is what tools/linux-programs.sh builds. With a release, a call beside its list raises a signal, as it does there. A case
+# <starter> is what tools/linux-programs.sh builds. With a release, a call beside its list raises a signal, as it does there; with `held' the
+# kernel holds the program to what it finds (src/linux/held.h). A case
 # whose program is not here is passed over, and said to be; NEED="git node" makes that a failure for these, and `unit' for a unit that
 # keeps its programs.
 set -uo pipefail
@@ -23,10 +24,11 @@ for d in /*; do
     if [ -L "$d" ]; then ln -s "$(readlink "$d")" "$top/root$d"; elif [ -d "$d" ] && [ -x "$d" ]; then mkdir "$top/root$d"; given+=("$d=$d"); fi
 done
 
+as_on() { case "$1" in none) list=() ;; held) list=(--confined) ;; *) list=(--android "$1") ;; esac; }
 # Where the program finds its work is `/work' with names of its own; what it writes by itself says another name, and is read so.
 native() { ( cd "$1" && W="$1" HOME="$1/home" timeout 120 "${@:2}" ) < /dev/null > "$1.out" 2>&1; echo "ended $?" >> "$1.out"; sed -i "s|$1|/work|g" "$1.out"; }
 named() {
-    local list=(); [ "$release" = none ] || list=(--android "$release")
+    as_on "$release"
     W=/work HOME=/work/home timeout 120 "$starter" "${list[@]}" -C "$1" "/=$top/root" "${given[@]}" "/work=$1" "/kept=$1:ro" "/far/away=$1" -- "${@:2}" < /dev/null > "$1.out" 2>&1
     echo "ended $?" >> "$1.out"
 }
@@ -86,7 +88,7 @@ fi
 # What is given has the rights it was given with, by whatever name it is found.
 if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" rights "* ]]; then
     for release in "${releases[@]}"; do
-        list=(); [ "$release" = none ] || list=(--android "$release")
+        as_on "$release"; [ "$release" != held ] || continue    # what is looked at is what a start with no boundary finds
         r="$top/rights.$release"; mkdir -p "$r"/{data/in,in,one/deeper,proj,top}; echo of the data > "$r/data/f"; echo own > "$r/proj/own"; cp "$here/programs/rights.sh" "$r/proj/"
         for d in "$top"/root/*; do n="$(basename "$d")"; if [ -L "$d" ]; then ln -s "$(readlink "$d")" "$r/top/$n"; else mkdir "$r/top/$n"; fi; done; mkdir -p "$r"/top/{data,one,same,proj,twice,once}
         shown=("/data=$r/data:ro" "/data/in=$r/in" "/one=$r/one" "/same=$r/one:ro" "/proj=$r/proj")
@@ -105,13 +107,23 @@ fi
 if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" etc "* ]]; then
     mkdir -p "$top/etc"; echo "nameserver 192.0.2.1" > "$top/etc/names-of-this-case"
     for release in "${releases[@]}"; do
-        list=(); [ "$release" = none ] || list=(--android "$release")
+        as_on "$release"; [ "$release" != held ] || continue    # what is looked at is what a start with no boundary finds
         said=$(KAL_ETC="$top/etc" timeout 60 "$starter" "${list[@]}" -C "$top" "/usr=/usr" -- "$(realpath "$(command -v cat)")" /etc/names-of-this-case 2>&1 < /dev/null)
         # A directory given at that name is that, and one that is not there changes nothing.
         mkdir -p "$top/given"; echo given > "$top/given/names-of-this-case"
         said+=" $(KAL_ETC="$top/etc" timeout 60 "$starter" "${list[@]}" -C "$top" "/etc=$top/given:ro" -- "$(realpath "$(type -P cat)")" /etc/names-of-this-case 2>&1 < /dev/null)"
         said+=" $(KAL_ETC="$top/none" timeout 60 "$starter" "${list[@]}" -C "$top" "/usr=/usr" -- "$(realpath "$(type -P ls)")" /etc/passwd 2>&1 < /dev/null)"
         if [ "$said" = "nameserver 192.0.2.1 given /etc/passwd" ]; then passed "etc ($release)"; else echo "$said" > "$top/etc.said"; failed "etc ($release)" "$top/etc.said"; fi
+    done
+fi
+# What the kernel holds a program to, and what it can do all the same.
+if [ ${#cases[@]} -eq 0 ] || [[ " ${cases[*]} " = *" held "* ]]; then
+    for release in "${releases[@]}"; do
+        as_on "$release"; [ "$release" != held ] || list=()
+        PYTHONDONTWRITEBYTECODE=1 timeout 300 python3 "$here/programs/held.py" outside "$starter" "${list[@]}" > "$top/held.said" 2>&1; ended=$?
+        if [ $ended = 0 ]; then passed "held ($release)"
+        elif [ $ended = 3 ] && [[ " ${NEED:-} " != *" held "* ]]; then echo "skip  held ($release): $(tail -n 1 "$top/held.said")"
+        else failed "held ($release)" "$top/held.said"; fi
     done
 fi
 # A start keeps nothing else of the caller's waiting or from being done.

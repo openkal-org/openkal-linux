@@ -13,6 +13,8 @@
 //   as <uid> <gid>                who the program runs as; 0 0 when not said
 //   in <path>                     the directory it starts in; / when not said
 //   with <NAME=value>             a variable of its environment; it has no others
+//   begins <hex> <path>           a file that begins with these bytes (at most 16, two digits each) is started by the program at
+//                                 <path>, which may be a script, and is its first word
 //   run <word>                    a word of its command line, in order; the first is the program's path
 //
 // Places, disks and directories are mounted in the order of their lines, each with the directories above it made, so
@@ -219,6 +221,8 @@ struct plan {
     const char* loader = kLoader;
     char**      words;          // two places before them are the loader's
     int         word_count = 0;
+    char**      formats = nullptr;                // what else starts files, as the kernel's list takes it
+    int         format_count = 0;
     okl_u64     run_line = 0;
     char**      variables;
     int         variable_count = 0;
@@ -307,7 +311,25 @@ const char* take(plan& p, char* at, okl_u64 n) {
         p.words[p.word_count++] = rest;
         return nullptr;
     }
-    return "is none of place, disk, memory, as, in, with and run";
+    if (char* rest = after(at, "begins")) {
+        const char* bytes = field(rest);
+        const okl_uptr digits_there = bytes == nullptr ? 0 : okl::length(bytes);
+        bool hex = digits_there != 0 && digits_there <= 32 && digits_there % 2 == 0 && *rest == '/';
+        for (okl_uptr i = 0; hex && i < digits_there; ++i) hex = (bytes[i] >= '0' && bytes[i] <= '9') || (bytes[i] >= 'a' && bytes[i] <= 'f');
+        if (!hex) return "is not `begins <hex> <absolute path>'";
+        const okl_uptr room = okl::length(rest) + 128;
+        char* const entry = static_cast<char*>(pages(room));
+        text e(entry, room);
+        e << "\1begins-" << bytes << "\1M\1\1";
+        for (okl_uptr i = 0; i < digits_there; i += 2) {
+            const char one[] = { '\\', 'x', bytes[i], bytes[i + 1], 0 };
+            e << one;
+        }
+        e << "\1\1" << rest << "\1";
+        p.formats[p.format_count++] = entry;
+        return nullptr;
+    }
+    return "is none of place, disk, memory, as, in, with, begins and run";
 }
 
 plan read_plan() {
@@ -334,6 +356,7 @@ plan read_plan() {
     // Fresh pages are zeros, so both vectors end where their words do.
     p.words = static_cast<char**>(pages((lines + 3) * sizeof(char*))) + 2;
     p.variables = static_cast<char**>(pages((lines + 1) * sizeof(char*)));
+    p.formats = static_cast<char**>(pages((lines + 1) * sizeof(char*)));
     p.in = "/";
     char* at = bytes;
     for (okl_u64 n = 1; at < bytes + got; ++n) {
@@ -623,8 +646,8 @@ enum : okl_long { to_become = 1, to_enter = 2, to_run = 3 };
 
 // An image is started by any program here as another is: the kernel has this one run it. Without the list no program but this one
 // can start an image.
-void know_images(const char* loader) {
-    okl_long r = okl::view::register_images(loader);
+void know_images(const plan& p) {
+    okl_long r = okl::view::register_images(p.loader, p.formats, p.format_count);
     if (!failed(r)) r = okl::view::attach(r, okl::view::kFormats);
     if (failed(r)) line("images are started by their loader alone (error ", number(r), ")");
 }
@@ -723,7 +746,7 @@ bool asked(const char* name) {
     take_root(p);
     mount_all(p);
     name_the_resolver();
-    know_images(p.loader);
+    know_images(p);
     char own[64], procs[96];
     text o(own, sizeof own);
     o << kGroup << "/" << unit::kProgramGroup;

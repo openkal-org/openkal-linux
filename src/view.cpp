@@ -29,6 +29,7 @@
 #include "refused.h"
 #include "unit.h"
 #if defined(OKL_LINUX_PROGRAMS)
+#include "linux/held.h"
 #include "linux/program.h"
 #endif
 #include <openkal/process.h>
@@ -479,7 +480,7 @@ namespace okl::view {
 // made (`F'), so it is run by programs that cannot reach its name. The entries last
 // as long as the list is mounted, which is where every program looks for it; it is
 // read-only there. The descriptor is the list's.
-okl_long register_images(const char* loader) {
+okl_long register_images(const char* loader, const char* const* also, int count) {
     const okl_long kind = sys(okl::nr_fsopen, as("binfmt_misc"), 1 /* CLOEXEC */);
     if (failed(kind)) return refused(kind);
     okl_long r = sys(okl::nr_fsconfig, kind, 6 /* CREATE */, 0, 0, 0);
@@ -497,6 +498,7 @@ okl_long register_images(const char* loader) {
         l << e << loader << "\1F";
         if (r == 0) r = l.ok ? okl::write_text(list, "register", line) : -okl::e_opnotsupp;
     }
+    for (int i = 0; i < count && r == 0; ++i) r = okl::write_text(list, "register", also[i]);
     if (r == 0) r = read_only(list, "", okl::at_empty_path);
     if (r == 0) return list;
     sys(okl::nr_close, list);
@@ -553,9 +555,16 @@ okl_long copy_of(const char* name, okl_long flags) {
     return sys(nr_open_tree, at_fdcwd, as(name), 1 /* OPEN_TREE_CLONE */ | o_cloexec | flags);
 }
 
+bool takes_directories() {
+    const way w = chosen();
+    return w == own_way || w == helped;
+}
 okl_u32 available() {
     const way w = chosen();
-    if (w == mapped) return names | images;    // the loader of the programs is this image, which runs an image as well (linux/load.cpp)
+#if defined(OKL_LINUX_PROGRAMS)
+    // The loader of the programs is this image, which runs an image as well (linux/load.cpp); what holds them is the kernel (linux/held.h).
+    if (w == mapped) return names | images | (lnx::may_hold() ? confine | network : 0u);
+#endif
     if (w != own_way && w != helped) return 0;
     // From Linux 6.7 a list of program formats is a user namespace's own.
     return names | confine | network | (kernel_from(6, 7) ? images : 0u);

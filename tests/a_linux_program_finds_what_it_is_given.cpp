@@ -12,6 +12,7 @@
 #define OKL_LINUX_PROGRAMS
 #define OKL_STANDALONE
 #include "../src/linux/names.cpp"
+namespace okl::lnx { okl_long guarded_proc(const char*, okl_long) { return -e_acces; } }    // nothing is held here
 import mcpplibs.mtest;
 
 using namespace mcpplibs::mtest;

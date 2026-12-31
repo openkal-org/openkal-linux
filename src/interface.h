@@ -1,4 +1,4 @@
-// WHAT openkal 0.27.5, 0.27.6 AND 0.27.7 ADDED THAT THIS IMPLEMENTATION ANSWERS, for a build that holds an earlier one.
+// WHAT openkal 0.27.5 AND EACH PATCH AFTER IT ADDED THAT THIS IMPLEMENTATION ANSWERS, for a build that holds an earlier one.
 //
 // Which openkal a build holds is not this package's to say: a build has one, and a platform
 // names it for every package in it. A patch version adds and takes nothing away (clause 8), so
@@ -53,4 +53,8 @@ extern "C" int kal_fs_flush_dir(struct kal_dir);
 
 #if !defined(KAL_PROCESS_PROP_GRANT_ROOT)   // 0.27.7
 #define KAL_PROCESS_PROP_GRANT_ROOT ((kal_uintptr)1u << 31)
+#endif
+
+#if !defined(KAL_CONN_PROP_DIRS_CONFINED)   // 0.27.8
+#define KAL_CONN_PROP_DIRS_CONFINED ((kal_uintptr)1u << 5)
 #endif

@@ -38,11 +38,13 @@ inline constexpr okl_u32 kSockets = 256;
 struct book {
     okl_u32 size, version;
     okl_u32 links;           // counted up where a name may have become a link (`changed')
-    int     kept;            // its descriptor; the next one is this image's file, by which every program is started
+    int     kept;            // its descriptor; the next one is this image's file, by which every program is started, and then the guard's door
     okl_u32 held;            // whether the filter is on
     okl_u32 images;          // whether this image, a loader of images, runs those the programs start (openkal, clause 7.29)
     okl_u32 count;
     okl_u32 several;         // whether something is found by more than one grant (`whose')
+    okl_u32 guarded;         // whether the kernel holds the programs (held.h): 1, to a network; 2, to what they find. The guard's door is `kept + 2'
+    okl_u32 network;         // guarded, with a loopback of the start's own
     int     making;          // one file is made ready at a time
     okl_u64 end;             // of what is written behind this
     okl_u64 loader_device, loader_node;    // this image's file
@@ -52,7 +54,8 @@ struct book {
     socket_said sockets[kSockets];
     const char* text(okl_u32 at) const { return reinterpret_cast<const char*>(this) + at; }
 };
-inline constexpr okl_u32 kVersion = 2;
+inline constexpr okl_u32 kVersion = 3;
+inline constexpr int kKept = 3;              // descriptors, from `kept' on, that no program of the start closes
 inline constexpr okl_long kBookBytes = sizeof(book) + 2 * kGrants * kName;    // of which there is as much as is written
 
 void use(book* b);

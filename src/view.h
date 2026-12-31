@@ -56,6 +56,9 @@ inline constexpr okl_uptr kOrderBytes = okl_uptr{1} << 20;   // reserved; what i
 
 // Which of names, confine, network and images a start may ask for where this program runs.
 okl_u32 available();
+// Whether a confined program uses a directory it is sent: one that is held by what it is shown does, and one that the kernel holds to
+// places (Landlock) does not.
+bool takes_directories();
 #if defined(OKL_LINUX_PROGRAMS)
 // Whether this image has to start what the system lets nobody here start: a file that did not come with the system or the application.
 bool starts_what_the_system_refuses();
@@ -104,7 +107,8 @@ okl_long read_only(okl_long directory, const char* name, okl_long flags);
 okl_long mount(const char* what, const char* at, const char* kind, okl_long flags, const char* options);
 okl_long refused(okl_long r);
 inline constexpr char kFormats[] = "/proc/sys/fs/binfmt_misc";
-okl_long register_images(const char* loader);                    // a list of program formats that has `loader' run images: its descriptor
+// A list of program formats that has `loader' run images, and those of `also' (as the list takes them, `count' of them): its descriptor.
+okl_long register_images(const char* loader, const char* const* also = nullptr, int count = 0);
 okl_long raise_loopback();                                        // the network's `lo', brought up
 okl_long make_directories(const char* path);                     // every one of `path' that is not there
 

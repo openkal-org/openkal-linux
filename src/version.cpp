@@ -1,6 +1,8 @@
 #include "sys.h"
 #include "internal.h"
+#include "interface.h"
 #include "unit.h"
+#include "view.h"
 
 namespace okl { kal_uintptr event_props(); }   // event.cpp (openkal 0.27.1)
 
@@ -52,7 +54,8 @@ kal_uintptr kal_props(kal_u64 iface) {
     if (iface == KAL_IFACE_DATAGRAM) return okl_datagram_props();
     if (iface == KAL_IFACE_EVENT)    return okl::event_props();
     if (iface == KAL_IFACE_CONN)     return okl_net_props() | KAL_CONN_PROP_ADDRESS | KAL_CONN_PROP_STREAM_HANDLES
-                                          | (okl::unit::can_keep() ? KAL_CONN_PROP_JOBS : 0u);   // 0.27.4
+                                          | (okl::unit::can_keep() ? KAL_CONN_PROP_JOBS : 0u)    // 0.27.4
+                                          | (okl::view::takes_directories() ? KAL_CONN_PROP_DIRS_CONFINED : 0u);   // 0.27.8
     return 0;
 }
 

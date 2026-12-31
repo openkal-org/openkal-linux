@@ -56,5 +56,19 @@ UTest attenuation_returns_its_place_test{"attenuation_returns_its_place", [] {
     kal_dir again{};
     expect(attenuated(here, kFrozen, again) == kal_ok) << "one is made again once the held ones are closed";
     kal::fs::close(again);
+
+    // What may only be read has nothing to keep, and is no place of the table: a run is given a hundred such directories.
+    many.clear();
+    for (kal_dir d{}; many.size() < 300 && attenuated(here, kReadOnly, d) == kal_ok;) many.push_back(d);
+    expect(many.size() == 300) << "directories that may only be read are held at once as handles are: " << many.size();
+    int wrong = 0;
+    for (const kal_dir d : many) {
+        kal_dir made{};
+        if (kal_fs_open_dir(d, kName, sizeof kName - 1, &made) != kal_ok) { ++wrong; continue; }
+        wrong += kal_fs_mkdir(made, "x", 1) != kal_err_permission;
+        kal::fs::close(made);
+        kal::fs::close(d);
+    }
+    expect(wrong == 0) << "each opens what is beneath it, where nothing is made: " << wrong << " do not";
     kal_fs_remove(here, kName, sizeof kName - 1);
 }};

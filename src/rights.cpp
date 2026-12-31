@@ -293,9 +293,9 @@ int attenuate(int fd, okl_u32 add, int record, int* out) {
     entry* e = new_entry(nfd);
     if (!e) { okl::sys(okl::nr_close, nfd); if (rec >= 0) okl::sys(okl::nr_close, rec); return 4; /* kal_err_no_memory */ }
     const okl_u32 inherited = from ? from->flags : 0;
-    // A NEW ROOT WHERE THERE IS SOMETHING NEW TO RECORD OR TO STATE; otherwise
-    // the handle is the same tree with fewer rights.
-    const bool new_tree = from == nullptr || (add & (recorded | unchanging)) != 0;
+    // A ROOT WHERE THERE IS SOMETHING TO RECORD OR TO STATE; otherwise the handle has fewer rights and no root, or its
+    // holder's: those that may only be read are as many as a program has handles.
+    const bool new_tree = (add & (recorded | unchanging)) != 0;
     if (new_tree) {
         const int ri = new_root();
         if (ri < 0) { drop_entry(e); okl::sys(okl::nr_close, nfd); if (rec >= 0) okl::sys(okl::nr_close, rec); return 4; }
@@ -322,7 +322,7 @@ int attenuate(int fd, okl_u32 add, int record, int* out) {
         e->root = ri;
         e->prefix = static_cast<char*>(grab(1)); if (e->prefix) e->prefix[0] = '\0';
         e->plen = 0;
-    } else {
+    } else if (from != nullptr) {
         e->root = from->root;
         if (e->root >= 0) g_roots[e->root].refs++;
         e->prefix = static_cast<char*>(grab(from->plen + 1));
@@ -480,6 +480,11 @@ void adopt(int fd, okl_u32 flags, int record, const char* prefix, okl_uptr prefi
     held h;
     entry* e = new_entry(fd);
     if (!e) return;
+    if (!(flags & (recorded | unchanging)) && record < 0) {    // it may only be read, and has nothing to keep
+        e->flags = flags;
+        g_any = true;
+        return;
+    }
     const int ri = new_root();
     if (ri < 0) { drop_entry(e); return; }
     root& r = g_roots[ri];

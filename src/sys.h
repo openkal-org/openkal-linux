@@ -143,7 +143,7 @@ enum : okl_long {
     nr_ppoll = 271,
     // openkal 0.17: a rename that does not replace, a program found by its
     // number, how one ended, and the request reproduced.
-    nr_renameat2 = 316, nr_pidfd_open = 434, nr_waitid = 247,
+    nr_renameat2 = 316, nr_pidfd_open = 434, nr_pidfd_send_signal = 424, nr_waitid = 247,
     // openkal 0.27.1: openkal.event (a queue, its wake, a program's descriptor)
     nr_epoll_create1 = 291, nr_epoll_ctl = 233, nr_epoll_pwait = 281, nr_eventfd2 = 290,
     nr_rt_sigprocmask = 14,
@@ -333,7 +333,7 @@ enum : okl_long {
     // which is a second reason the bound is expressed through the latter.
     nr_ppoll = 73,
     // openkal 0.17, as on the other architecture.
-    nr_renameat2 = 276, nr_pidfd_open = 434, nr_waitid = 95,
+    nr_renameat2 = 276, nr_pidfd_open = 434, nr_pidfd_send_signal = 424, nr_waitid = 95,
     // openkal 0.27.1: openkal.event, as on the other architecture
     nr_epoll_create1 = 20, nr_epoll_ctl = 21, nr_epoll_pwait = 22, nr_eventfd2 = 19,
     nr_rt_sigprocmask = 135,
@@ -454,7 +454,7 @@ enum : okl_long {
     // openkal 0.27: a file with no name (KAL_OPEN_ANONYMOUS)
     nr_memfd_create = 356,
     nr_ppoll = 414,
-    nr_renameat2 = 353, nr_pidfd_open = 434, nr_waitid = 284,
+    nr_renameat2 = 353, nr_pidfd_open = 434, nr_pidfd_send_signal = 424, nr_waitid = 284,
     // openkal 0.27.1: openkal.event
     nr_epoll_create1 = 329, nr_epoll_ctl = 255, nr_epoll_pwait = 319, nr_eventfd2 = 328,
     nr_rt_sigprocmask = 175,
@@ -525,7 +525,7 @@ enum : int {
     e_nospc = 28, e_spipe = 29, e_rofs = 30, e_pipe = 32, e_range = 34,
     e_nametoolong = 36, e_nosys = 38, e_notempty = 39, e_loop = 40,
     e_timedout = 110, e_already = 114, e_inprogress = 115, e_connreset = 104, e_dquot = 122, e_notsock = 88, e_opnotsupp = 95,
-    e_afnosupport = 97, e_addrinuse = 98, e_addrnotavail = 99, e_connrefused = 111,
+    e_protonosupport = 93, e_afnosupport = 97, e_addrinuse = 98, e_addrnotavail = 99, e_netunreach = 101, e_connrefused = 111,
 };
 
 // --- constants the kernel defines ------------------------------------------

@@ -52,7 +52,7 @@ printf 'all: $(patsubst %%.c,%%.o,$(wildcard s*.c))\n%%.o: %%.c\n\t@%s -O1 -c $<
 echo "for i in \$(seq 500); do $true; done" > starts.sh
 echo 'rm -f *.o; make -j4' > build.sh
 by_itself() { "$@"; }
-named() { "$starter" -C "$work" /=/ -- "$@"; }
+named() { "$starter" ${HELD:-} -C "$work" /=/ -- "$@"; }
 ms() { local a; a=$(date +%s%N); "$@" > /dev/null 2>&1 || echo "it did not go: $*" >&2; echo $((($(date +%s%N) - a) / 1000)); }
 least() { sort -n | head -1; }
 echo "by itself:"; ./calls; ./starts "$work/nothing" "$true"; echo "with names of its own:"; named "$work/calls"; named "$work/starts" "$work/nothing" "$true"

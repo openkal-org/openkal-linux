@@ -263,6 +263,7 @@ okl_long start(const char* name, char* const* argv, char* const* envp) {
     // A program may have had every descriptor closed at its next start.
     ask(nr_fcntl, shared().kept, f_setfd, 0);
     ask(nr_fcntl, shared().kept + 1, f_setfd, 0);
+    if (shared().guarded != 0) ask(nr_fcntl, shared().kept + 2, f_setfd, 0);
     leaves_for_good(true);
     const okl_long e = ask(nr_execveat, shared().kept + 1, as(""), as(words + at), as(environment), at_empty_path);
     leaves_for_good(false);
@@ -336,7 +337,7 @@ void run(long* stack, const char* told) {
     is_run();
     listen();
     if (!shared().held) {
-        if (const okl_long r = hold(kept, shared().several != 0); failed(r)) ends("cannot have names of its own here", program);
+        if (const okl_long r = hold(shared()); failed(r)) ends("cannot have names of its own here", program);
         shared().held = 1;
     }
 

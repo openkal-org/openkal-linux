@@ -2,6 +2,23 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.15 adds
+
+**A program is held to its grants where there is no namespace** (feature `linux-programs`; openkal 0.27.8, clauses 7.27 and
+7.28). Until here such a start had names alone. From Linux 6.2, on Android from release 16 where the kernel has Landlock,
+`KAL_SPAWN_CONFINE` with names, `KAL_PROCESS_PROP_CONFINE_PROGRAMS` and a network of its own are offered, and the kernel is what
+holds the program. The [design notes](design.md#a-boundary-where-there-is-no-namespace) say how, and what such a program does not have.
+What it cannot do is tried in `tests/linux/programs/held.py`, as programs do it and past whoever finds them their names.
+
+**A directory that may only be read takes no place in the table of what is kept of a tree** (`src/rights.cpp`). The table has 64, for
+a record and for a tree that does not change; the 65th directory of a start that is only read was refused, or came without its rights.
+
+**`KAL_CONN_PROP_DIRS_CONFINED`** is claimed where there is a namespace: a confined program uses a directory it is sent. Where Landlock holds it
+nobody can let it.
+
+**A machine's first program registers what starts other files** (`begins <bytes> <path>`, `src/first.cpp`): a file of the machine's that
+begins with these bytes is started by the program at the path, as the kernel starts a script by what it names.
+
 ## What 0.28.14 adds and mends
 
 **A call the system refuses by ending the program is answered as one it does not have** (`src/refused.cpp`). Android ends
