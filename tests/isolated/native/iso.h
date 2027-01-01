@@ -41,6 +41,7 @@ void run_probes(int sock, const char* native);
 void run_shell(int sock, const char* native);
 void run_sleepers(const char* tag, int n, int seconds);
 void run_ticks(int seconds);
+void run_orphans(int sock);
 int  run_supervised(int sock, const char* tag, const char* path, char* const argv[], int relayed, int seconds);
 
 static inline double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }

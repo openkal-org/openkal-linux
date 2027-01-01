@@ -42,6 +42,7 @@ J(void, run, jint sock, jstring what, jstring native, jint n, jint seconds) {
     else if (strcmp(w, "shell") == 0) run_shell(sock, lib);
     else if (strcmp(w, "sleepers") == 0) run_sleepers("isolated-children", n, seconds);
     else if (strcmp(w, "ticks") == 0) run_ticks(seconds);
+    else if (strcmp(w, "orphans") == 0) run_orphans(sock);
     close(sock);    /* the application's server ends by this */
 }
 J(void, sleepers, jint n, jint seconds) { run_sleepers("app-children", n, seconds); }

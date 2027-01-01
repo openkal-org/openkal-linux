@@ -25,6 +25,22 @@ void run_sleepers(const char* tag, int n, int seconds) {
     say("ISO 4 phantom-%s over", tag);
 }
 
+/* Processes left behind, each further from the one that started it: what is still there after the service has ended is what got away. */
+void run_orphans(int sock) {
+    static const char* const how[] = { "child", "child-in-a-session-of-its-own", "daemon-forked-twice" };
+    for (int i = 0; i < 3; ++i) {
+        const pid_t c = fork();
+        if (c != 0) { if (i == 2) waitpid(c, NULL, 0); continue; }
+        close(sock);
+        if (i >= 1) setsid();
+        if (i == 2 && fork() != 0) _exit(0);
+        say("ISO 5 orphan %s pid=%d", how[i], getpid());
+        for (int s = 0; s < 120; ++s) sleep(1);
+        _exit(0);
+    }
+    sleep(1);
+}
+
 static long adj(void) {
     char b[32] = { 0 };
     const int fd = open("/proc/self/oom_score_adj", O_RDONLY | O_CLOEXEC);

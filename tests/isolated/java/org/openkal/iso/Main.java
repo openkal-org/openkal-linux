@@ -50,6 +50,7 @@ public class Main extends Activity {
                 else if ("phantom".equals(phase)) { Bound b = bind(false); if (b != null) serve(b, "sleepers", 60, 75); }
                 else if ("phantom-app".equals(phase)) Native.sleepers(60, 75);
                 else if ("background".equals(phase)) background();
+                else if ("ends".equals(phase)) ends();
             } catch (Throwable e) {
                 say("ISO error " + phase + " " + Log.getStackTraceString(e).replace('\n', ' '));
             }
@@ -230,6 +231,20 @@ public class Main extends Activity {
         say("ISO 4 max-" + kind + " after_10s alive=" + alive + " lost=" + lost + " avail_mem_mib_before=" + (before.availMem >> 20)
                 + " after=" + (after.availMem >> 20) + " low_memory=" + after.lowMemory);
         for (Bound b : all) unbindService(b);
+    }
+
+    /** Processes are left behind in a service, which is then unbound; or stays bound for the application to be killed. */
+    private void ends() throws Exception {
+        final Bound b = bind(false);
+        if (b == null) { say("ISO 5 bind no " + refusal); return; }
+        serve(b, "orphans", 0, 0);
+        say("ISO 5 ends-bound isolated_pid=" + b.pid + " app_pid=" + android.os.Process.myPid());
+        if (getIntent().getBooleanExtra("unbind", false)) {
+            Thread.sleep(3000);
+            unbindService(b);
+            say("ISO 5 ends-unbound");
+        }
+        Thread.sleep(30000);
     }
 
     private void background() throws Exception {

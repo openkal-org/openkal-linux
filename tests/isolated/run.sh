@@ -28,6 +28,22 @@ collect() {    # <name> [quiet]
     [ -n "${2:-}" ] || seen '^ISO ' | grep -v -E '^ISO mark'
 }
 
+# What is left of the processes a service started, when the service ends.
+alive() { adb shell "[ -d /proc/$1 ] && ! grep -q '^State:.*Z' /proc/$1/status && echo alive || echo gone" | tr -d '\r'; }
+orphans() {    # <label>
+    local line="$1 service=$(alive "$(seen '^ISO 5 ends-bound' | head -1 | sed -E 's/.*isolated_pid=([0-9]+).*/\1/' | tr -d '\r')")"
+    while read -r how pid; do line+=" $how=$(alive "$pid")"; done < <(seen '^ISO 5 orphan ' | tr -d '\r' | sed -E 's/^ISO 5 orphan ([^ ]+) pid=([0-9]+)/\1 \2/')
+    note "5 ends $line"
+}
+ends() {
+    begin ends --ez unbind true; wait_for '^ISO 5 ends-unbound' 60; sleep 5; orphans after-unbindService; collect ends-unbind
+    begin ends; wait_for '^ISO 5 ends-bound' 60; sleep 3; orphans while-bound
+    adb shell kill -9 "$(seen '^ISO 5 ends-bound' | head -1 | sed -E 's/.*app_pid=([0-9]+).*/\1/' | tr -d '\r')"; sleep 5; orphans after-the-application-was-killed; collect ends-kill quiet
+    adb shell am force-stop $app
+}
+ends
+if [ "${ONLY:-}" = ends ]; then note "0 end seconds=$SECONDS"; exit 0; fi
+
 begin probe; wait_for '^ISO done probe' 420; collect probe
 note "3 audit-seccomp-records $(adb shell 'dmesg | grep -c type=1326' | tr -d '\r')"
 echo "--- denials of the probe phase"; sed -E 's/.*(avc: .*)/\1/; s/ (pid|ino|dev)=[^ ]+//g' "$out/avc-probe.txt" | sort | uniq -c | head -150
