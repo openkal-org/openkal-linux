@@ -19,6 +19,11 @@ descriptor, and where a bound cannot be held.
   the first one.
 - A listener does not wait (`O_NONBLOCK`); `kal_conn_accept` waits for the report.
 
+**A helper leaves its unit also where the unit of the program that goes on is out of its reach** (`kal_process_job_retire`, clause 7.18).
+The group of a program in another session cannot be entered, and one whose leader is outside of a process space has no number inside. The
+state was `unknown` then, for good: in such a space a builder waited for `empty` and ended the unit with its helper. The helper leaves for a
+group of its own now.
+
 ## What 0.28.15 adds
 
 **A program is held to its grants where there is no namespace** (feature `linux-programs`; openkal 0.27.8, clauses 7.27 and
