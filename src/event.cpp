@@ -12,14 +12,15 @@
 // epoll is everywhere this implementation runs, and the interface does not change if io_uring
 // is added beneath it.
 //
-// WHAT IS PERFORMED NEVER BLOCKS. A read after readiness returns what is there. A write moves
-// what the descriptor has room for at each report --- `sendto' with MSG_DONTWAIT on a socket until
-// it would wait, at most PIPE_BUF bytes on a pipe, the room a pipe reported writable is guaranteed
-// to have --- and keeps its place, so it completes once with the whole buffer or with the
-// condition that stopped it, as kal_stream_write does (clauses 7.4, 7.24). A send is one packet or
-// one call, tried at submission and then at each report until the peer has room. A regular file is never
-// reported by epoll (EPERM at registration): its operation is performed at submission, which a
-// disk transfer is in every environment.
+// WHAT IS PERFORMED DOES NOT WAIT (without_waiting.h). Another context may have had what was
+// reported, or filled the room --- several may wait for one thing (clause 6.6) --- and the wait
+// here has a bound of its own, so an operation that finds nothing stays submitted until the next
+// report. A write moves what the descriptor has room for at each report and keeps its place, so it
+// completes once with the whole buffer or with the condition that stopped it, as kal_stream_write
+// does (clauses 7.4, 7.24). A send is one packet or one call, tried at submission and then at each
+// report until the peer has room. A regular file is never reported by epoll (EPERM at
+// registration): its operation is performed at submission, which a disk transfer is in every
+// environment.
 //
 // RELEASING A SOURCE CANCELS WHAT IS SUBMITTED UPON IT (clause 7.24, item 1): kal_close calls
 // `okl::event_forget' with the descriptor before closing it, which removes it from every queue
@@ -28,6 +29,7 @@
 #include "handle.h"
 #include "lent.h"
 #include "internal.h"
+#include "without_waiting.h"
 #include "names.h"
 #include <openkal/event.h>
 #include <openkal/fs.h>
@@ -40,7 +42,6 @@ namespace okl { int process_pidfd(kal_process h); }
 namespace {
 
 constexpr unsigned kMagic = 0x6b65766eu;   // "kevn"
-constexpr kal_uintptr kPipeBuf = 4096;     // PIPE_BUF: what a writable pipe has room for
 
 enum class op_kind : unsigned { read, write, recv, send, accept, exit, watch };
 
@@ -166,8 +167,9 @@ void perform(queue* q, op& o) {
     switch (o.kind) {
         case op_kind::read: {
             okl_long r;
-            do r = okl::sys(okl::nr_read, o.fd, reinterpret_cast<okl_long>(o.buf), static_cast<okl_long>(o.len));
+            do r = okl::take_now(o.fd, o.buf, o.len);
             while (okl::interrupted(r));
+            if (r == -okl::e_again && !o.file) return;   // another had what was reported
             result = okl::failed(r) ? -okl::translate(r) : static_cast<kal_intptr>(r);
             break;
         }
@@ -176,30 +178,18 @@ void perform(queue* q, op& o) {
             // whole buffer, or the condition that prevented it).
             okl_long r = 0;
             while (o.moved < o.len) {
-                const auto* from = static_cast<const char*>(o.buf) + o.moved;
-                const kal_uintptr want = o.len - o.moved;
-                do r = okl::sys(okl::nr_sendto, o.fd, reinterpret_cast<okl_long>(from), static_cast<okl_long>(want),
-                                okl::msg_dontwait | okl::msg_nosignal, 0, 0);
+                do r = okl::give_now(o.fd, static_cast<const char*>(o.buf) + o.moved, o.len - o.moved);
                 while (okl::interrupted(r));
-                if (r == -okl::e_notsock) {
-                    // A pipe or a file: one write a report guarantees room for, then the next report.
-                    const kal_uintptr n = want < kPipeBuf ? want : kPipeBuf;
-                    do r = okl::put(o.fd, from, n);
-                    while (okl::interrupted(r));
-                    if (okl::failed(r)) break;
-                    o.moved += static_cast<kal_uintptr>(r);
-                    if (o.moved < o.len && !o.file) return;   // the rest at the next report
-                    continue;
-                }
-                if (okl::failed(r)) break;
+                if (okl::failed(r) || r == 0) break;
                 o.moved += static_cast<kal_uintptr>(r);
             }
-            if (r == -okl::e_again) return;   // full again: waits on with its place kept
+            if (r == -okl::e_again && !o.file) return;   // full again: waits on with its place kept
             result = okl::failed(r) ? -okl::translate(r) : static_cast<kal_intptr>(o.len);
             break;
         }
         case op_kind::recv: {
-            const int e = kal_conn_recv(kal_conn{ o.word }, o.msg);
+            const int e = okl_conn_recv(kal_conn{ o.word }, o.msg, false);
+            if (e == kal_err_again) return;
             result = e == kal_ok ? static_cast<kal_intptr>(o.msg->len) : -e;
             count = e == kal_ok ? o.msg->count : 0;
             break;
@@ -213,7 +203,9 @@ void perform(queue* q, op& o) {
         }
         case op_kind::accept: {
             kal_conn c{};
-            const int e = kal_conn_accept(kal_listener{ o.word }, &c);
+            const int fd = okl::unpack(o.word);
+            const int e = fd < 0 ? kal_err_invalid : okl::accept_now(fd, &c);
+            if (e == kal_err_again) return;   // another accepted what was reported
             result = e == kal_ok ? 0 : -e;
             word = e == kal_ok ? c.h : 0;
             break;
@@ -562,6 +554,7 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
     okl::sys(okl::nr_clock_gettime, 1 /* CLOCK_MONOTONIC */, reinterpret_cast<okl_long>(&start));
     const okl_u64 began = static_cast<okl_u64>(start.sec) * 1000000000ull + static_cast<okl_u64>(start.nsec);
     kal_intptr handed = 0;
+    bool looked = false;   // the set was asked once, which a bound of nothing asks for and no more
     for (;;) {
         spin_lock(q->lock);
         if (q->ready_n) {
@@ -577,7 +570,7 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
             handed = static_cast<kal_intptr>(n);
         }
         spin_unlock(q->lock);
-        if (handed || count == 0) break;
+        if (handed || count == 0 || (looked && timeout_ns == 0)) break;
         int ms = -1;
         if (timeout_ns != KAL_EVENT_FOREVER) {
             okl::ktimespec now{};
@@ -590,9 +583,9 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
             ms = left_ms > 0x7fffffffull ? 0x7fffffff : static_cast<int>(left_ms);
         }
         okl::kepoll_event evs[16];
-        okl_long r;
-        do r = okl::sys(okl::nr_epoll_pwait, q->ep, reinterpret_cast<okl_long>(evs), 16, ms, 0, 8);
-        while (okl::interrupted(r));
+        const okl_long r = okl::sys(okl::nr_epoll_pwait, q->ep, reinterpret_cast<okl_long>(evs), 16, ms, 0, 8);
+        if (okl::interrupted(r)) continue;   // with what is left of the bound, read again
+        looked = true;
         if (okl::failed(r)) { __atomic_store_n(&q->waiting, 0, __ATOMIC_RELEASE); return -okl::translate(r); }
         for (okl_long i = 0; i < r; ++i) {
             const int fd = static_cast<int>(evs[i].data);
@@ -618,7 +611,6 @@ kal_intptr kal_event_wait(kal_event qh, kal_completion* out, kal_uintptr count, 
             }
             spin_unlock(q->lock);
         }
-        if (r == 0 && timeout_ns == 0) break;
     }
     __atomic_store_n(&q->waiting, 0, __ATOMIC_RELEASE);
     return handed;

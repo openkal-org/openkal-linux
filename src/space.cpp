@@ -1,4 +1,5 @@
 #include "sys.h"
+#include "without_waiting.h"
 #include <openkal/space.h>
 
 // openkal.space upon clone(2).
@@ -34,6 +35,7 @@ int kal_space_start(void (*entry)(void*), void* arg, void* stack_top,
     if (okl::failed(child)) return okl::translate(child);
 
     if (child == 0) {
+        okl::unclaim_all();
         entry(arg);
         // THE ENTRY IS NOT REQUIRED TO RETURN, AND IF IT DOES THE CONTEXT ENDS.
         //

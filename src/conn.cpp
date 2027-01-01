@@ -9,6 +9,7 @@
 #include "sys.h"
 #include "handle.h"
 #include "internal.h"
+#include "without_waiting.h"
 
 namespace {
 
@@ -56,7 +57,12 @@ int kal_conn_accept(kal_listener l, kal_conn* out) {
     if (out == nullptr) return kal_err_invalid;
     const int fd = okl::unpack(l.h);
     if (fd < 0) return kal_err_invalid;
-    return okl_is_message_conn(fd) ? okl_channel_accept(l, out) : okl_net_accept(l, out);
+    for (unsigned missed = 0;;) {
+        const int e = okl::accept_now(fd, out);
+        if (e != kal_err_again) return e;
+        if (const int rc = okl::await(fd, okl::poll_in, 0); rc != kal_ok) return rc;
+        okl::step_back(++missed, 0);
+    }
 }
 
 int kal_conn_open(kal_uintptr shape, const kal_place* at, kal_conn* out) { return okl_conn_open(shape, at, 0, out); }
@@ -99,14 +105,16 @@ int okl_conn_send(kal_conn l, const kal_message* m, kal_uintptr* sent, bool wait
     return okl_stream_send(fd, m->bytes, m->len, m->handles, m->count, sent, wait);
 }
 
-int kal_conn_recv(kal_conn l, kal_message* m) {
+int kal_conn_recv(kal_conn l, kal_message* m) { return okl_conn_recv(l, m, true); }
+
+int okl_conn_recv(kal_conn l, kal_message* m, bool wait) {
     if (m == nullptr || m->size < sizeof(kal_message)) return kal_err_invalid;
     const int fd = okl::unpack(l.h);
     if (fd < 0) return kal_err_invalid;
     kal_uintptr got = 0, count = 0;
     const int e = okl_is_message_conn(fd)
-        ? okl_channel_receive(l, m->bytes, m->len, &got, m->handles, m->count, &count)
-        : okl_stream_receive(fd, m->bytes, m->len, &got, m->handles, m->count, &count);
+        ? okl_channel_receive(l, m->bytes, m->len, &got, m->handles, m->count, &count, wait)
+        : okl_stream_receive(fd, m->bytes, m->len, &got, m->handles, m->count, &count, wait);
     if (e == kal_ok || e == kal_err_no_space) {
         m->len = got;
         m->count = count;

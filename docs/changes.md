@@ -2,6 +2,23 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.16 mends (openkal 0.27.9, clause 6.6)
+
+**Of several contexts that wait for one thing, each with a bound returns by it.** `kal_timeout_read`, `_write`, `_accept` and
+`_recv_from` waited for a report and then made the ordinary call, which waits: a second reader that was told of the same byte
+slept past its bound, without one. A transfer after a report no longer waits (`src/without_waiting.cpp`), and nothing of the
+open file is changed to make it so. The [design notes](design.md#contexts-that-wait-for-one-thing) say how for each kind of
+descriptor, and where a bound cannot be held.
+
+- **A bounded write returns by its bound** with what had moved. It wrote the whole buffer once there was any room, however long
+  that took.
+- **A queue's wait keeps its own bound** where another context had what was reported (`kal_event_wait`).
+- **A message of a connection is had whole** by one of several contexts that receive upon it. One could take another's size and
+  handles for the next message's: of 20,000 messages received by four contexts, some 8,000 came out wrong.
+- **A signal does not begin a bound again** (`kal_task_wait`, `kal_event_wait`), and `kal_timeout_read` is no longer over at
+  the first one.
+- A listener does not wait (`O_NONBLOCK`); `kal_conn_accept` waits for the report.
+
 ## What 0.28.15 adds
 
 **A program is held to its grants where there is no namespace** (feature `linux-programs`; openkal 0.27.8, clauses 7.27 and
