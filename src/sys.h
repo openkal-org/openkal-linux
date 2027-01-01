@@ -856,6 +856,12 @@ struct k_sigaction { void* handler; okl_ulong flags; void* restorer; ksigset mas
 constexpr okl_ulong sa_restorer_flag = 0x04000000u;  // SA_RESTORER
 #endif
 
+// While a copy of the program is made the requests to end that were taken over wait, and in the copy they are
+// taken over no more (process.cpp). `hold_requests': whether `before' holds what `let_requests' is given.
+bool hold_requests(ksigset& before);
+void let_requests(const ksigset& before);
+void forget_requests();
+
 // The return from a handler this implementation installs, which a handler
 // installed without a C library must name on x86_64 and i386: one sequence
 // (observe.cpp), reached through this function so that no unit names another
