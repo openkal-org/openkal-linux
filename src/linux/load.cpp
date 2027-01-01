@@ -32,6 +32,25 @@ okl_long opened(const char* name, place& p) {
 okl_uptr g_page = 4096;
 struct laid { okl_uptr moved, entry, parts; okl_long count; bool interpreted, runs_its_stack; };
 
+// A PROTOTYPE'S (tests/isolated): where the system maps no file to be executed, as SELinux refuses it of a data file in an isolated process,
+// the part is copied into memory of no file.
+okl_long part_of(okl_long at, okl_long n, okl_long prot, okl_long how, okl_long f, okl_i64 off) {
+    okl_long r = kmmap(at, n, prot, how, f, off);
+#if defined(OKL_ANON_WHERE_REFUSED)
+    if (r != -13 /* EACCES */ || (prot & prot_exec) == 0) return r;
+    r = kmmap(at, n, prot_read | prot_write, how | map_anonymous, -1, 0);
+    if (failed(r)) return r;
+    for (okl_long done = 0; done < n;) {
+        const okl_long k = ask(nr_pread64, f, r + done, n - done, off + done);
+        if (failed(k)) return k;
+        if (k == 0) break;
+        done += k;
+    }
+    if (const okl_long e = ask(nr_mprotect, r, n, prot); failed(e)) return e;
+#endif
+    return r;
+}
+
 // `number': of those that are ready, or -1.
 void lay(okl_long f, int number, const char* name, laid& out) {
     const okl_uptr page = g_page;
@@ -74,14 +93,14 @@ void lay(okl_long f, int number, const char* name, laid& out) {
         if (first && p.in_file == 0) ends("begins with nothing", name);
         if (p.in_file != 0) {
             const okl_long how = map_private | (!first ? map_fixed : h.type == kFixed ? 0x100000 /* MAP_FIXED_NOREPLACE */ : 0);
-            const okl_long r = kmmap(first && h.type == kAnywhere ? 0 : static_cast<okl_long>(at), static_cast<okl_long>(mapped), prot, how, code ? shared().kept : f, code ? made->at : static_cast<okl_i64>(p.offset - before));
+            const okl_long r = part_of(first && h.type == kAnywhere ? 0 : static_cast<okl_long>(at), static_cast<okl_long>(mapped), prot, how, code ? shared().kept : f, code ? made->at : static_cast<okl_i64>(p.offset - before));
             if (failed(r)) ends(first ? "there is no room for it" : "cannot be mapped", name);
             if (first && h.type == kAnywhere) {
                 // As much more as its alignment may take: what is before it is given back, and the file is laid again where it begins.
                 const okl_uptr is = static_cast<okl_uptr>(r), to = (is + align - 1) & ~(align - 1);
                 if (more != 0 && to != is) {
                     ask(nr_munmap, r, static_cast<okl_long>(to - is));
-                    if (failed(kmmap(static_cast<okl_long>(to), static_cast<okl_long>(bytes), prot, map_private | map_fixed, code ? shared().kept : f, code ? made->at : static_cast<okl_i64>(p.offset - before)))) ends("cannot be mapped", name);
+                    if (failed(part_of(static_cast<okl_long>(to), static_cast<okl_long>(bytes), prot, map_private | map_fixed, code ? shared().kept : f, code ? made->at : static_cast<okl_i64>(p.offset - before)))) ends("cannot be mapped", name);
                 }
                 if (more != 0 && to != is + more) ask(nr_munmap, static_cast<okl_long>(to + bytes), static_cast<okl_long>(is + more - to));
                 at = to;

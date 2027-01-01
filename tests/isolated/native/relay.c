@@ -4,7 +4,9 @@
 #include <dirent.h>
 #include <netinet/in.h>
 #include <pty.h>
+#include <stddef.h>
 #include <sys/ioctl.h>
+#include <sys/un.h>
 #include <termios.h>
 
 static int send_with(int sock, const void* p, size_t n, int fd) {
@@ -57,6 +59,19 @@ static int handed(const struct served* s, const char* name, struct rep* a, int* 
         if (fd < 0 || connect(fd, (struct sockaddr*)&at, sizeof at) != 0) return -errno;
         *keep = accept(l, NULL, NULL);    /* the other end stays here */
         close(l);
+    } else if (strcmp(name, "abstract") == 0) {
+        static int l = -1;
+        struct sockaddr_un u = { .sun_family = AF_UNIX };
+        const int n = snprintf(u.sun_path + 1, sizeof u.sun_path - 1, "iso-app-%d", getpid());
+        if (l < 0) {
+            l = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            if (l < 0 || bind(l, (struct sockaddr*)&u, offsetof(struct sockaddr_un, sun_path) + 1 + n) != 0 || listen(l, 4) != 0) return -errno;
+        }
+        memcpy(a->data, u.sun_path + 1, n), a->len = n;
+        return -ENODATA;    /* no descriptor: an answer in words */
+    } else if (strcmp(name, "pid") == 0) {
+        a->off = getpid();
+        return -ENODATA;
     } else return -EINVAL;
     return fd < 0 ? -errno : fd;
 }
@@ -74,7 +89,8 @@ void relay_serve(int sock, const struct served* s) {
         char p[1700];
         if (q.op == OP_GIVE) {
             const int r = handed(s, q.path, &a, &keep);
-            if (r < 0) a.err = -r, a.result = -1;
+            if (r == -ENODATA) { }
+            else if (r < 0) a.err = -r, a.result = -1;
             else fd = r;
         } else if (inside(s->work, q.path, p, sizeof p) != 0) {
             a.result = -1, a.err = EACCES;

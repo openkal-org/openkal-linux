@@ -13,6 +13,8 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/ptrace.h>
+#include <sys/user.h>
 #include <sys/syscall.h>
 
 #ifndef SECCOMP_FILTER_FLAG_NEW_LISTENER
@@ -219,7 +221,8 @@ static void handle(const struct seccomp_notif* c) {
     if (nr == __NR_open || nr == __NR_openat) {
         const int flags = (int)x[at + 1], mode = (int)x[at + 2];
         ++g_opens;
-        r = relay_ask(g_sock, OP_OPEN, rel, flags & ~O_CLOEXEC, mode, &a, &got);
+        /* a descriptor of a name alone (O_PATH) is not one ADDFD puts anywhere (EBADF): it is opened to be read */
+        r = relay_ask(g_sock, OP_OPEN, rel, flags & ~(O_CLOEXEC | O_PATH), mode, &a, &got);
         if (r != 0) { answer(c->id, 0, r, 0); return; }
         if (a.result == 1) {    /* a directory */
             if ((flags & O_ACCMODE) != O_RDONLY) { answer(c->id, 0, -EISDIR, 0); return; }
@@ -381,6 +384,51 @@ int run_supervised(int sock, const char* tag, const char* path, char* const argv
     return s;
 }
 
+/* Which calls of a program the application's filter refuses: it is traced, and each refusal is answered as a call that is not there. */
+static void refused_calls(const char* tag, const char* path, char* const argv[]) {
+    const pid_t child = fork();
+    if (child == 0) {
+        setpgid(0, 0);
+        dup2(open("/dev/null", O_RDWR), 0), dup2(0, 1), dup2(0, 2);
+        struct { void* handler; unsigned long flags; void* restorer; unsigned long mask; } dfl = { 0 };
+        syscall(__NR_rt_sigaction, SIGSYS, &dfl, NULL, 8);
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        if (ptrace(PTRACE_TRACEME, 0, 0, 0)) _exit(120);
+        static char* const envp[] = { "PATH=/system/bin", "HOME=/", NULL };
+        execve(path, argv, envp);
+        _exit(126);
+    }
+    int st = 0, times = 0, all = 0, last = 0;
+    if (child < 0 || waitpid(child, &st, __WALL) < 0 || !WIFSTOPPED(st)) { say("ISO 3 %s not-traced status=%d errno=%d", tag, st, errno); return; }
+    ptrace(PTRACE_SETOPTIONS, child, 0, PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK | PTRACE_O_TRACECLONE | PTRACE_O_TRACEEXEC | PTRACE_O_EXITKILL);
+    ptrace(PTRACE_CONT, child, 0, 0);
+    const double started = now_ms();
+    static char seen[1024];
+    memset(seen, 0, sizeof seen);
+    while (now_ms() - started < 20000) {
+        const pid_t p = waitpid(-1, &st, __WALL | WNOHANG);
+        if (p == 0) { usleep(2000); continue; }
+        if (p < 0) break;
+        if (WIFEXITED(st) || WIFSIGNALED(st)) { if (p == child) last = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st); continue; }
+        int sig = WSTOPSIG(st);
+        if (sig == SIGSYS) {
+            siginfo_t i;
+            struct user_regs_struct r;
+            if (ptrace(PTRACE_GETSIGINFO, p, 0, &i) == 0 && ptrace(PTRACE_GETREGS, p, 0, &r) == 0) {
+                ++all;
+                if (i.si_syscall >= 0 && i.si_syscall < 1024 && !seen[i.si_syscall]) seen[i.si_syscall] = 1, ++times, say("ISO 3 %s refused-call number=%d", tag, i.si_syscall);
+                r.rax = -ENOSYS;
+                ptrace(PTRACE_SETREGS, p, 0, &r);
+                sig = 0;
+            }
+        } else if (sig == SIGTRAP || sig == SIGSTOP) sig = 0;
+        ptrace(PTRACE_CONT, p, 0, sig);
+    }
+    say("ISO 3 %s distinct-refused=%d refusals=%d status-when-answered-ENOSYS=%d", tag, times, all, last);
+}
+
 void run_shell(int sock, const char* native) {
     static char bb[600], starter[600], vb[600], memfd_name[64];
     snprintf(bb, sizeof bb, "%s/libbusybox.so", native);
@@ -420,6 +468,21 @@ void run_shell(int sock, const char* native) {
         char* argv[] = { starter, "-0", "sh", "-C", "/", "/=/", "--", memfd_name, "-c", "echo from-memory; ls /system/etc | wc -l", NULL };
         run_supervised(sock, "loader-busybox-from-memfd", starter, argv, 0, 40);
         if (m >= 0) close(m);
+    }
+    {
+        char* argv[] = { "sh", "-c", plain, NULL };
+        refused_calls("busybox-under-the-app-filter", bb, argv);
+    }
+    {    /* a program that lies in the application's data, as a compiler's output would: the application put busybox and hello into its work directory */
+        static char anon[600], from_data[] = "echo from-the-data-dir; ls /work/dir100 | wc -l; /work/hello; echo hello=$?";
+        snprintf(anon, sizeof anon, "%s/libstarteranon.so", native);
+        char* argv[] = { starter, "-0", "sh", "-C", "/", "/=/", "--", "/work/busybox", "-c", from_data, NULL };
+        run_supervised(sock, "loader-program-in-the-data-dir", starter, argv, 1, 60);
+        run_supervised(sock, "loader-that-copies-program-in-the-data-dir", anon, argv, 1, 60);
+        char* hello[] = { anon, "-C", "/", "/=/", "--", "/work/hello", NULL };
+        run_supervised(sock, "loader-that-copies-hello-in-the-data-dir", anon, hello, 1, 60);
+        char* same[] = { anon, "-0", "sh", "-C", "/", "/=/", "--", bb, "-c", work, NULL };
+        run_supervised(sock, "loader-that-copies-and-relay-busybox", anon, same, 1, 60);
     }
     /* what a call costs: by itself, under the filter where the name is not ours, and asked of the application */
     { char* argv[] = { vb, "/system/etc", "ro", "inside-no-filter", NULL }; run_supervised(sock, "bench-alone", vb, argv, 0, 60); }

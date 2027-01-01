@@ -265,6 +265,23 @@ static int q_notify(void* w) {    /* with w: a descriptor is also put into the o
 }
 static int q_memfd(void* w) { (void)w; const int fd = iso_memfd("m", MFD_CLOEXEC); if (fd < 0) return errno; return write(fd, "x", 1) == 1 ? 0 : errno; }
 
+/* The same three with the child made dumpable first: an application that is not debuggable leaves its processes not dumpable. */
+static int q_dumpable(void* w) {
+    if (prctl(PR_SET_DUMPABLE, 1, 0, 0, 0)) return errno;
+    return ((asked)w)(NULL);
+}
+/* A child that is dumpable looks into the process it came from, which is the service's own. */
+static int q_into_parent(void* w) {
+    (void)w;
+    prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
+    static long word = 7;
+    long got = 0;
+    struct iovec here = { &got, sizeof got }, there = { &word, sizeof word };
+    return process_vm_readv(getppid(), &here, 1, &there, 1, 0) == sizeof got ? 0 : errno;
+}
+static int q_signal(void* w) { return R(kill((pid_t)(intptr_t)w, 0)); }
+static int q_binder(void* w) { (void)w; return R(open("/dev/binder", O_RDWR | O_CLOEXEC)); }
+
 /* ---- executable mappings ---- */
 static int called(void* at) { __builtin___clear_cache((char*)at, (char*)at + sizeof kStub); return ((int (*)(void))at)() == 42 ? 0 : 250; }
 static int q_anon_rwx(void* w) {
@@ -381,6 +398,16 @@ static void processes(void) {
     ask_child("1", "ptrace-traceme-own-child", q_ptrace_traceme, NULL);
     ask_child("1", "ptrace-attach-own-child", q_ptrace_attach, NULL);
     ask_child("1", "process_vm_readv-own-child", q_vm_readv, NULL);
+    ask_child("1", "dumpable-ptrace-traceme-own-child", q_dumpable, (void*)q_ptrace_traceme);
+    ask_child("1", "dumpable-ptrace-attach-own-child", q_dumpable, (void*)q_ptrace_attach);
+    ask_child("1", "dumpable-process_vm_readv-own-child", q_dumpable, (void*)q_vm_readv);
+    ask_child("1", "child-reads-the-service-process-memory", q_into_parent, NULL);
+    ask_child("1", "open-dev-binder", q_binder, NULL);
+    {
+        char l[512];
+        line_of("/proc/self/cgroup", "0::", l, sizeof l);
+        say("ISO 4 isolated-cgroup %s", l);
+    }
     ask_child("1", "waitid", q_wait, NULL);
     ask_child("1", "process-group-killpg", q_group, NULL);
     ask_child("1", "setsid", q_setsid, NULL);
@@ -533,6 +560,21 @@ static void files(void) {
     if (ro >= 0) TRY("handed-readonly-file-write-refused-as-it-should", write(ro, "x", 1));
     const int in = given("inet", NULL);
     if (in >= 0) { TRY("handed-connected-inet-socket-write", write(in, "x", 1)); TRY("handed-connected-inet-socket-sendto-elsewhere", connect(in, (const struct sockaddr*)&(struct sockaddr){ .sa_family = AF_UNSPEC }, sizeof(struct sockaddr))); }
+    if (in >= 0) {    /* taken apart, is the handed socket good for another address? refused by nobody: ECONNREFUSED */
+        struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(9), .sin_addr.s_addr = htonl(0x7f000001) };
+        TRY("handed-inet-socket-connect-anew", connect(in, (struct sockaddr*)&to, sizeof to));
+    }
+    {
+        static __thread struct rep a;
+        int none = -1;
+        if (relay_ask(g_sock, OP_GIVE, "abstract", 0, 0, &a, &none) == 0) {    /* a socket the application listens at, by name */
+            struct sockaddr_un u = { .sun_family = AF_UNIX };
+            memcpy(u.sun_path + 1, a.data, a.len);
+            const int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+            TRY("connect-to-the-applications-abstract-socket", connect(s, (struct sockaddr*)&u, sizeof(sa_family_t) + 1 + a.len));
+        }
+        if (relay_ask(g_sock, OP_GIVE, "pid", 0, 0, &a, &none) == 0) ask_child("2", "signal-the-application-process", q_signal, (void*)(intptr_t)a.off);
+    }
     TRY("open-system-file", open("/system/etc/hosts", O_RDONLY | O_CLOEXEC));
     TRY("open-proc-self-maps", open("/proc/self/maps", O_RDONLY | O_CLOEXEC));
     TRY("open-dev-null", open("/dev/null", O_RDWR | O_CLOEXEC));

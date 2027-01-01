@@ -10,11 +10,13 @@ timeout 40 adb root > /dev/null 2>&1; timeout 60 adb wait-for-device; note "1 ad
 installed=; for n in 1 2 3; do timeout 90 adb install --no-incremental -r "$apk" > /dev/null && { installed=1; break; }; timeout 20 adb reconnect > /dev/null 2>&1; timeout 60 adb wait-for-device; done
 [ -n "$installed" ] || { echo "the device takes no application" >&2; exit 1; }
 adb logcat -G 16M
+# Android lets five lines of denials through in a second; what is refused is all to be seen.
+note "1 audit-rate-limit lifted: $(adb shell 'auditctl -r 0 2>&1 | tail -1' | tr -d '\r')"
 note "1 device release=$(adb shell getprop ro.build.version.release | tr -d '\r') sdk=$(adb shell getprop ro.build.version.sdk | tr -d '\r') kernel=$(adb shell uname -r | tr -d '\r') selinux=$(adb shell getenforce | tr -d '\r') lsm=$(adb shell cat /sys/kernel/security/lsm 2> /dev/null | tr -d '\r')"
 note "4 phantom-limit device_config=$(adb shell device_config get activity_manager max_phantom_processes | tr -d '\r') monitor=$(adb shell settings get global settings_enable_monitor_phantom_procs | tr -d '\r')"
 sleep 15    # what starts with the device has started
 
-begin() { local phase="$1"; shift; adb shell am force-stop $app; adb logcat -c; adb shell am start -n $app/.Main --es phase "$phase" "$@" > /dev/null; }
+begin() { local phase="$1"; shift; adb shell am force-stop $app; adb logcat -b all -c; adb shell am start -n $app/.Main --es phase "$phase" "$@" > /dev/null; }
 seen() { adb logcat -d -v raw -s ISO:I | grep -E "$1"; }
 wait_for() { local until=$((SECONDS + $2)); until seen "$1" > /dev/null; do ((SECONDS < until)) || { note "0 waited-in-vain for '$1' ${2}s"; return 1; }; sleep 2; done; }
 collect() {    # <name> [quiet]
@@ -27,6 +29,7 @@ collect() {    # <name> [quiet]
 }
 
 begin probe; wait_for '^ISO done probe' 420; collect probe
+note "3 audit-seccomp-records $(adb shell 'dmesg | grep -c type=1326' | tr -d '\r')"
 echo "--- denials of the probe phase"; sed -E 's/.*(avc: .*)/\1/; s/ (pid|ino|dev)=[^ ]+//g' "$out/avc-probe.txt" | sort | uniq -c | head -150
 { echo "--- denials beside what was asked"; grep -E "ISO +: ISO mark|avc: " "$out/log-probe.txt" | grep -B1 "avc: " | head -300; } > "$out/denials-in-order.txt"
 
@@ -86,6 +89,14 @@ collect background
 begin background; wait_for '^ISO 5 bound' 60; pids
 sleep 5; adb shell kill -9 $apppid; sleep 5; state after-the-application-was-killed-by-signal-9
 collect background-2 quiet
+adb shell am force-stop $app
+note "5 phase with-a-foreground-service"
+begin background --ez fgs true; wait_for '^ISO 5 bound' 60; pids
+sleep 5; state fgs-foreground
+away; sleep 20; state fgs-another-app-then-home-20s
+sleep 45; state fgs-another-app-then-home-65s
+collect background-fgs quiet
+seen '^ISO 5 tick .*gap_ms=([2-9][0-9]{3}|[0-9]{5,})' | head -4 || note "5 fgs no-gap-in-the-ticks"
 adb shell am force-stop $app
 cat "$out"/avc-*.txt | sed -E 's/.*(avc: .*)/\1/; s/ (pid|ino|dev)=[^ ]+//g' | sort | uniq -c | sort -rn > "$out/avc-all-counted.txt"
 note "0 end seconds=$SECONDS"

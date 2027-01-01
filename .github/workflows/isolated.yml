@@ -29,7 +29,8 @@ jobs:
         run: |
           set -euo pipefail
           OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/linux-programs.sh "$RUNNER_TEMP/starter" /usr/lib/llvm-18/bin
-          bash tests/isolated/build.sh "$RUNNER_TEMP/iso.apk" "$RUNNER_TEMP/starter" "$(command -v busybox)"
+          OKL_EXTRA=-DOKL_ANON_WHERE_REFUSED OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/linux-programs.sh "$RUNNER_TEMP/starteranon" /usr/lib/llvm-18/bin
+          bash tests/isolated/build.sh "$RUNNER_TEMP/iso.apk" "$RUNNER_TEMP/starter" "$(command -v busybox)" "$RUNNER_TEMP/starteranon"
       - name: The phases
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -40,7 +41,7 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
-          script: timeout 1000 bash tests/isolated/run.sh "$RUNNER_TEMP/iso.apk" "$RUNNER_TEMP/out"
+          script: timeout 1100 bash tests/isolated/run.sh "$RUNNER_TEMP/iso.apk" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

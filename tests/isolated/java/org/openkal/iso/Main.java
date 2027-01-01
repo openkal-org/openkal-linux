@@ -165,6 +165,11 @@ public class Main extends Activity {
             for (int n; (n = in.read(b)) > 0;) o.write(b, 0, n);
         }
         hello.setExecutable(true);
+        final File[][] copies = {{hello, new File(work, "hello")}, {new File(getApplicationInfo().nativeLibraryDir, "libbusybox.so"), new File(work, "busybox")}};
+        for (File[] c : copies) {
+            java.nio.file.Files.copy(c[0].toPath(), c[1].toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            c[1].setExecutable(true, false);
+        }
     }
 
     private void probe() throws Exception {
@@ -197,14 +202,14 @@ public class Main extends Activity {
             Thread.sleep(150);
         }
         if (run == 5) {
-            say("ISO hold " + kind + " pids " + all.get(1).pid + " " + second.pid + " " + all.get(9).pid);
+            say("ISO hold " + kind + " pids " + all.get(0).pid + " " + second.pid + " " + all.get(9).pid);
             Thread.sleep(20000);
         }
     }
 
     private void max(boolean zygote) throws Exception {
         final String kind = zygote ? "zygote" : "plain";
-        final int most = 160;
+        final int most = zygote ? 160 : 400;
         final ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         final ActivityManager.MemoryInfo before = new ActivityManager.MemoryInfo(), after = new ActivityManager.MemoryInfo();
         am.getMemoryInfo(before);
@@ -229,6 +234,10 @@ public class Main extends Activity {
 
     private void background() throws Exception {
         prepare();
+        if (getIntent().getBooleanExtra("fgs", false)) {
+            startForegroundService(new Intent(this, Fg.class));
+            say("ISO 5 foreground-service asked");
+        }
         final Bound b = bind(false);
         if (b == null) { say("ISO 5 bind no " + refusal); return; }
         say("ISO 5 bound isolated_pid=" + b.pid + " app_pid=" + android.os.Process.myPid());

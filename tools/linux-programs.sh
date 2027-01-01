@@ -20,6 +20,7 @@ case "$arch" in
     *)       echo "no such thing on $arch" >&2; exit 2 ;;
 esac
 made=()
+flags+=(${OKL_EXTRA:-})    # a prototype's (tests/isolated)
 for f in "$here"/src/*.cpp "$here"/src/linux/*.cpp "$here"/tests/arch/library.cpp "$here"/tests/linux/starter.cpp; do
     o="$out/$(basename "$(dirname "$f")")-$(basename "$f" .cpp).o"
     also=()
