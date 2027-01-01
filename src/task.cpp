@@ -1,5 +1,6 @@
 #include "sys.h"
 #include "tls.h"
+#include "lent.h"
 #include "without_waiting.h"
 #include <openkal/time.h>
 #include <openkal/task.h>
@@ -828,7 +829,8 @@ int kal_task_wake(const kal_u32* word, kal_uintptr count, kal_uintptr* woken) {
 kal_uintptr okl_task_props(void) {
     return KAL_TASK_PROP_PREEMPTIVE | KAL_TASK_PROP_PARALLEL
          | KAL_TASK_PROP_WAIT_TIMEOUT | KAL_TASK_PROP_THREAD_LOCAL
-         | KAL_TASK_PROP_PRIORITY;
+         | KAL_TASK_PROP_PRIORITY
+         | (okl::lent() ? 0u : KAL_TASK_PROP_INTERRUPT);    // interrupt.cpp
 }
 
 // THE CORES OF THE PROCESSORS THIS PROGRAM MAY RUN ON. The kernel states each
