@@ -2,6 +2,17 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.17 makes faster
+
+**A Linux program that finds names of its own without a namespace costs a build 8 % instead of 11 %** (feature `linux-programs`).
+
+- Every library that is often met has its calls replaced once for all the programs of a start, on x86_64 too. Only a library with room
+  between its parts had, which those of x86_64 do not have, and so each program paid for a signal at each of their places: a
+  compilation of one file some 100 times, and now 4 times.
+- On x86_64 a call is replaced also where a compiler has put its other arguments between the call's number and the call, as the C library's
+  loader has it where it opens a library.
+- A place in memory is asked about once for a link that is read, and a name beneath a directory that is not there is not asked about again.
+
 ## What 0.28.16 mends (openkal 0.27.9, clause 6.6)
 
 **Of several contexts that wait for one thing, each with a bound returns by it.** `kal_timeout_read`, `_write`, `_accept` and

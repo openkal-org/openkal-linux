@@ -71,11 +71,14 @@ have, and answers those of the program's calls that carry a name.
 | the loader's own calls pass | the filter reads the place of the instruction, and the loader lies at one no program has: `0x550000000000`, on aarch64 `0x400000000` |
 | the name becomes one outside | from a list that all programs of the start share, in a file of no name |
 | a place that asks again | is replaced by a jump: a copy of its page is changed, made executable and moved over the original |
+| a file that is met again | is copied with its places replaced, and the copy is mapped by every program of the start |
 | a start | is this loader once more, by the descriptor of its own file |
 
-A place costs a program three signals at most. Two kinds of files are replaced once for all the programs of a start, when they
-were met three times: what lays programs out, and a library that has room for the jumps behind its instructions, as files for
-aarch64 have. The others' places cost each program its three.
+A place costs a program three signals at most, and in a file that is often met none. Two kinds of files are replaced once for all the
+programs of a start: what lays programs out, when it was met three times, and a library, a long one later. What a library's
+places jump to lies within the library where there is room, as in files for aarch64, and behind it where there is none: its loader maps
+the whole of it first, and gets so much more. It is taken away with the library. On x86_64 a place is known by the number that is
+put into `%eax` before the call, also where a compiler has put other arguments between the two.
 
 **A grant has its rights by every name.** One directory may be given twice, the second time to be read alone, and the kernel tells
 where a program is and what a descriptor is of by the name outside. The loader keeps by which grant each was found, across a
@@ -150,8 +153,9 @@ they succeed. To be held costs a start 0.1 ms and a build nothing that is measur
 What a consumer has to do: declare the feature with `standalone`, and link the program at that place. The linker's flags are those of
 `tools/linux-programs.sh`; `--no-relax` is among them because lld before 19 shortens an address above 4 GiB to its lower half.
 
-The cost, in GitHub's machines (`tests/linux/cost.sh`): a build of some hundred small programs takes 10 % longer on both
-architectures, and a program's start 0.13 ms on x86_64 and 0.18 ms on aarch64.
+The cost (`tests/linux/cost.sh`): on a computer of 2022 (x86_64) a build of some hundred small programs takes 8 % longer, and a
+program's start 0.1 ms. In GitHub's machines, which differ among each other by half, both are more. What is left of a start has no one cause: a file
+more to open, some twenty calls by which the program is mapped, and as many pages that are touched once more.
 
 ## What a program reads of the network
 

@@ -398,6 +398,7 @@ template <okl_uptr Room>
             continue;
         }
         if (failed(r)) {        // there is none, or it is not to be seen: the kernel says it of the whole name
+            out.nowhere = r == -e_noent && !ends;
             at.add(rest, length(rest));
             if (!at.whole) return kMore;
             return outside(done, at.n, out);

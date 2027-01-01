@@ -9,12 +9,14 @@ namespace okl::lnx {
 int ready(okl_long file, const kstat& st);
 
 // `is.from', `is.bytes': its executable part, where in the file, and how long, whole pages. `is.at': where in the kept file the same is with
-// its calls replaced. `is.parts', `is.near': what they jump to, how long, and where it goes, from the beginning of that part in memory.
+// its calls replaced. `is.parts', `is.near': what they jump to, how long, and where it goes, from the beginning of that part in memory;
+// `is.behind': that is behind the whole of it.
 const replaced& of_ready(int number);
 
 // What a program maps itself, a library as a rule: as it asked, and where its file is ready, that. The same for what it forbids: the
-// loader of glibc takes every permission from what lies between a library's parts.
+// loader of glibc takes every permission from what lies between a library's parts. And for what it takes away.
 okl_long mapped(okl_long* x);
 okl_long forbidden(okl_long* x);
+okl_long unmapped(okl_long* x);
 
 }  // namespace okl::lnx
