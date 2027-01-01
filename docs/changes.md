@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.20 adds (openkal 0.27.12, entry 90)
+
+**A function runs in another context** (`kal_task_interrupt`, `KAL_TASK_PROP_INTERRUPT`). It is a real-time signal to one thread, of which the
+kernel keeps each: the highest from 63 down that nobody has arranged anything for, chosen at the first use. What it is to run lies in one of 64
+places, whose number the signal carries; where all are taken the answer is `kal_err_again`. Nothing is held back while it runs, so a function
+may leave without returning. In a process that is another's (clause 10.2) the signals are that program's, and the operation is refused.
+
 ## What 0.28.19 mends (openkal 0.27.10, entry 88)
 
 **A request ends a copy of a program that took its requests over.** `kal_space_start` copied the handler that counts requests on the word of
