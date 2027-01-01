@@ -2,6 +2,12 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.18 adds
+
+**A confined start has a name of its computer that is its own** (a UTS namespace). It is this computer's until whoever started the program
+gives it another from outside, as with the network: enter the user namespace that owns it, then the namespace itself. The interface has no
+word for it, for other systems have no such thing; a kernel without these namespaces starts the program as before.
+
 ## What 0.28.17 makes faster
 
 **A Linux program that finds names of its own without a namespace costs a build 8 % instead of 11 %** (feature `linux-programs`).
