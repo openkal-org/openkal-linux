@@ -161,6 +161,31 @@ there writes `resolv.conf`, `hosts` and `ssl/cert.pem` into a directory, as open
 `KAL_ETC`. It is found as `/etc` by the program and by those it starts, Linux programs too; a start with grants says itself what
 `/etc` is.
 
+## Contexts that wait for one thing
+
+Readiness is reported to every context that waits for one thing, and what is there is had by one of them. A bounded operation
+(clause 6.6) is therefore a wait for the report and a transfer that does not wait, for as long as one finds nothing and the
+bound is not over. `O_NONBLOCK` is not set: it belongs to the open file, which other holders share.
+
+| Descriptor | The transfer that does not wait |
+|---|---|
+| a socket | `MSG_DONTWAIT` |
+| a pipe of `pipe(2)`, an eventfd | `preadv2`, `pwritev2` with `RWF_NOWAIT` |
+| a named pipe; any pipe before the kernel takes `RWF_NOWAIT` | `splice` with `SPLICE_F_NONBLOCK`, through a pipe made for the call |
+| a terminal | the same terminal opened once more, without waiting, by `/proc/self/fd` |
+| a listener | made with `O_NONBLOCK`: it is this module's alone |
+| a file of a volume | the ordinary call |
+
+**What is not held.**
+
+- A file of a volume waits for its device, its server or its FUSE program. No report of readiness covers that wait and no flag
+  of a transfer shortens it.
+- A terminal's master side, a terminal that cannot be opened again (no `/proc`, another user's, held for one opener), other
+  character devices, and an eventfd on a kernel without `RWF_NOWAIT`: the contexts of this program take turns to look again and
+  transfer. A context that transfers without a bound, or another program that holds the same end, can still take what was seen.
+- A message received upon a connection that another program receives upon as well: its size is looked at and it is taken by two
+  calls.
+
 ## A directory whose changes are kept apart
 
 An overlay is mounted in a user namespace of its own (`src/apart.cpp`). The handle is a detached copy of

@@ -28,6 +28,9 @@ okl_long replace(okl_long number, okl_long a, okl_long b, okl_long c, okl_long d
 // (lent.cpp).
 okl_long put(okl_long fd, const void* bytes, okl_uptr len);
 
+// The same for another call that writes `len' bytes to a pipe: `write' makes it, with `what'.
+okl_long without_sigpipe(okl_long (*write)(void*), void* what, okl_uptr len);
+
 // THE TWO DIRECTORIES OF ANOTHER'S PROCESS ARE NAMED AND NOT HELD. The one the program works
 // in and its root are what they are whenever a name beneath them is used. A descriptor kept
 // of either would go on naming the one the program has left, keep its volume from being

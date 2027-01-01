@@ -1,5 +1,7 @@
 #include "sys.h"
 #include "tls.h"
+#include "without_waiting.h"
+#include <openkal/time.h>
 #include <openkal/task.h>
 #include <openkal/memory.h>
 
@@ -784,12 +786,13 @@ int kal_task_wait(const kal_u32* word, kal_u32 expected,
                   kal_u64 timeout_ns) {
     okl::ktimespec ts{};
     okl_long tp = 0;
-    if (timeout_ns != 0) {
-        ts.sec  = static_cast<okl_i64>(timeout_ns / 1000000000u);
-        ts.nsec = static_cast<okl_i64>(timeout_ns % 1000000000u);
-        tp = reinterpret_cast<okl_long>(&ts);
-    }
-    for (;;) {
+    const okl_u64 until = okl::deadline(timeout_ns);
+    for (okl_u64 left = timeout_ns;;) {
+        if (until != 0) {
+            ts.sec  = static_cast<okl_i64>(left / 1000000000u);
+            ts.nsec = static_cast<okl_i64>(left % 1000000000u);
+            tp = reinterpret_cast<okl_long>(&ts);
+        }
         const okl_long r = okl::sys(okl::nr_futex, reinterpret_cast<okl_long>(word),
                                     okl::futex_wait | okl::futex_private,
                                     static_cast<okl_long>(expected), tp, 0, 0);
@@ -797,7 +800,14 @@ int kal_task_wait(const kal_u32* word, kal_u32 expected,
         // The value had already changed, which is a successful outcome: the
         // caller's condition no longer holds and it should re-examine it.
         if (r == -okl::e_again)    return kal_ok;
-        if (okl::interrupted(r))   continue;
+        if (okl::interrupted(r)) {
+            // With what is left of the bound: given the whole of it again, a program that is signalled often would never leave.
+            if (until == 0) continue;
+            const okl_u64 now = kal_time_monotonic();
+            if (now >= until) return kal_err_again;
+            left = until - now;
+            continue;
+        }
         if (r == -okl::e_timedout) return kal_err_again;
         return okl::translate(r);
     }

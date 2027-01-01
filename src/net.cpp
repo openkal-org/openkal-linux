@@ -75,8 +75,10 @@ int okl_net_listen(const kal_endpoint* local, kal_listener* out) {
     okl_long len = 0;
     if (const int rc = okl::to_kernel(*local, ss, len); rc != kal_ok) return rc;
 
+    // A LISTENER DOES NOT WAIT (O_NONBLOCK, of an open file that is this module's alone): several contexts
+    // may be told of one connection, and whoever finds it gone waits for the next report (accept_now).
     const okl_long fd = okl::sys(okl::nr_socket, family,
-                                 okl::sock_stream | okl::sock_cloexec,
+                                 okl::sock_stream | okl::sock_cloexec | okl::sock_nonblock,
                                  okl::ipproto_tcp);
     if (okl::failed(fd)) return okl::translate(fd);
 
@@ -108,22 +110,6 @@ int okl_net_listen(const kal_endpoint* local, kal_listener* out) {
     out->h = okl::pack(static_cast<int>(fd));
     if (out->h == 0) { okl::sys(okl::nr_close, fd); return kal_err_no_memory; }
     return kal_ok;
-}
-
-int okl_net_accept(kal_listener l, kal_conn* out) {
-    if (out == nullptr) return kal_err_invalid;
-    const int fd = fd_of(l);
-    if (fd < 0) return kal_err_invalid;
-
-    for (;;) {
-        const okl_long r = okl::sys(okl::nr_accept4, fd, 0, 0,
-                                    okl::sock_cloexec);
-        if (okl::interrupted(r)) continue;
-        if (okl::failed(r)) return okl::translate(r);
-        out->h = okl::pack(static_cast<int>(r));
-        if (out->h == 0) { okl::sys(okl::nr_close, r); return kal_err_no_memory; }
-        return kal_ok;
-    }
 }
 
 }  // extern "C"
@@ -208,7 +194,7 @@ int okl_net_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_liste
     okl_long alen = 0;
     const okl::directory dir(base.h);
     if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
-    const okl_long fd = okl::sys(okl::nr_socket, 1 /* AF_UNIX */, okl::sock_stream | okl::sock_cloexec, 0);
+    const okl_long fd = okl::sys(okl::nr_socket, 1 /* AF_UNIX */, okl::sock_stream | okl::sock_cloexec | okl::sock_nonblock, 0);
     if (okl::failed(fd)) return okl::translate(fd);
     if (const okl_long r = okl::sys(okl::nr_bind, fd, reinterpret_cast<okl_long>(addr), alen); okl::failed(r)) {
         okl::sys(okl::nr_close, fd);

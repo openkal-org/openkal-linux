@@ -12,18 +12,15 @@ namespace okl {
 //
 // A WRITE THAT MOVED SOME BYTES MAY HAVE RAISED IT AS WELL: a reader that goes away while a
 // large write waits for room ends the write with the bytes it moved, and the signal.
-okl_long put(okl_long fd, const void* bytes, okl_uptr len) {
-    const auto write = [&] {
-        return sys(nr_write, fd, reinterpret_cast<okl_long>(bytes), static_cast<okl_long>(len));
-    };
-    if (!lent()) return write();
+okl_long without_sigpipe(okl_long (*write)(void*), void* what, okl_uptr len) {
+    if (!lent()) return write(what);
     const ksigset pipe = ksigset{1} << (13 /* SIGPIPE */ - 1);
     ksigset before = 0, waiting = 0;
     sys(nr_rt_sigprocmask, 0 /* SIG_BLOCK */, reinterpret_cast<okl_long>(&pipe), reinterpret_cast<okl_long>(&before), sizeof pipe);
     // Where the program withholds the signal itself, one may be waiting already, and is its.
     const bool withheld = (before & pipe) != 0;
     if (withheld) sys(nr_rt_sigpending, reinterpret_cast<okl_long>(&waiting), sizeof waiting);
-    const okl_long r = write();
+    const okl_long r = write(what);
     const bool may_have_raised = r == -e_pipe || (!failed(r) && static_cast<okl_uptr>(r) < len);
     if (may_have_raised && (waiting & pipe) == 0) {
         const ktimespec at_once{ 0, 0 };
@@ -33,6 +30,19 @@ okl_long put(okl_long fd, const void* bytes, okl_uptr len) {
     }
     if (!withheld) sys(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&before), 0, sizeof before);
     return r;
+}
+
+namespace {
+struct written { okl_long fd; const void* bytes; okl_uptr len; };
+okl_long write_of(void* of) {
+    const written& w = *static_cast<const written*>(of);
+    return sys(nr_write, w.fd, reinterpret_cast<okl_long>(w.bytes), static_cast<okl_long>(w.len));
+}
+}  // namespace
+
+okl_long put(okl_long fd, const void* bytes, okl_uptr len) {
+    written w{ fd, bytes, len };
+    return without_sigpipe(&write_of, &w, len);
 }
 
 }  // namespace okl

@@ -1,6 +1,7 @@
 #include "sys.h"
 #include "handle.h"
 #include "endpoint.h"
+#include "internal.h"
 #include <openkal/datagram.h>
 
 // openkal.datagram upon the kernel's socket calls.
@@ -105,6 +106,10 @@ kal_intptr kal_datagram_send_to(kal_datagram d, const void* buf, kal_uintptr len
 
 kal_intptr kal_datagram_recv_from(kal_datagram d, void* buf, kal_uintptr len,
                                   kal_endpoint* from) {
+    return okl_datagram_recv(d, buf, len, from, true);
+}
+
+kal_intptr okl_datagram_recv(kal_datagram d, void* buf, kal_uintptr len, kal_endpoint* from, bool wait) {
     const int fd = fd_of(d);
     if (fd < 0) return -kal_err_invalid;
 
@@ -114,7 +119,7 @@ kal_intptr kal_datagram_recv_from(kal_datagram d, void* buf, kal_uintptr len,
     for (;;) {
         const okl_long r = okl::sys(okl::nr_recvfrom, fd,
                                     reinterpret_cast<okl_long>(buf),
-                                    static_cast<okl_long>(len), 0,
+                                    static_cast<okl_long>(len), wait ? 0 : okl::msg_dontwait,
                                     reinterpret_cast<okl_long>(&ss),
                                     reinterpret_cast<okl_long>(&addrlen));
         if (okl::interrupted(r)) continue;

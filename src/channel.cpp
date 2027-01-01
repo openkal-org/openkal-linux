@@ -32,6 +32,7 @@
 #include "unit.h"
 #include "internal.h"
 #include "local.h"
+#include "without_waiting.h"
 #include <openkal/conn.h>
 #include <openkal/types.h>
 
@@ -199,47 +200,74 @@ int okl_channel_send(kal_conn c, const void* bytes, kal_uintptr len,
 }
 
 int okl_channel_receive(kal_conn c, void* bytes, kal_uintptr room, kal_uintptr* len,
-                        kal_handle* handles, kal_uintptr slots, kal_uintptr* count) {
+                        kal_handle* handles, kal_uintptr slots, kal_uintptr* count, bool wait) {
     const int fd = okl::unpack(c.h);
     if (fd < 0 || len == nullptr || count == nullptr || (room > 0 && bytes == nullptr)
         || (slots > 0 && handles == nullptr))
         return kal_err_invalid;
     // What the next message needs, without taking it (and without its descriptors).
+    //
+    // THE WAIT, THE LOOK AND THE TAKING ARE THREE CALLS, AND SEVERAL CONTEXTS MAY WAIT (openkal 0.27.9). Another may have had
+    // the message the wait was over, and the next one has its own size and handles. So what is looked at and what is taken is
+    // looked at and taken without waiting, by one context of the program at a time (claim); another program that holds the same
+    // end of the connection is not held off.
     kal_u32 head[1 + kMaxHandles];
     kiovec peek_iov[1] = { { head, sizeof head } };
     kmsghdr peek{};
     peek.iov = peek_iov;
     peek.iovlen = 1;
-    okl_long r;
-    do {
-        r = okl::sys(okl::nr_recvmsg, fd, reinterpret_cast<okl_long>(&peek), msg_peek | msg_trunc);
-    } while (okl::interrupted(r));
-    if (okl::failed(r)) return okl::translate(r);
-    if (r == 0) return kal_err_closed;                 // every packet has its count: zero is the end
-    if (static_cast<okl_uptr>(r) < sizeof(kal_u32) || head[0] > kMaxHandles) return kal_err_io;
-    const kal_uintptr n = head[0];
-    const okl_uptr head_len = (1 + n) * sizeof(kal_u32);
-    if (static_cast<okl_uptr>(r) < head_len) return kal_err_io;
-    const kal_uintptr body = static_cast<kal_uintptr>(r) - head_len;
-    *len = body;
-    *count = n;
-    if (body > room || n > slots) return kal_err_no_space;
-
-    kal_uintptr expected = n;
-    for (kal_uintptr i = 0; i < n; ++i) if ((head[1 + i] & kApart) != 0) expected += 2;
-
-    // Taken: the packet, and its descriptors installed close-on-exec.
-    kiovec iov[2] = { { head, head_len }, { bytes, body } };
+    const auto look = [&](okl_long how) {
+        okl_long r;
+        do r = okl::sys(okl::nr_recvmsg, fd, reinterpret_cast<okl_long>(&peek), msg_peek | msg_trunc | how);
+        while (okl::interrupted(r));
+        return r;
+    };
+    struct turn {
+        int fd;
+        bool mine = true;
+        explicit turn(int f) : fd(f) { while (!okl::claim(fd)) okl::sys(okl::nr_sched_yield); }
+        void end() { if (mine) okl::unclaim(fd); mine = false; }
+        ~turn() { end(); }
+    };
+    kal_uintptr n = 0, expected = 0;
     alignas(okl_uptr) unsigned char control[cmsg_space(kMaxCarried * sizeof(int))];
     kmsghdr m{};
-    m.iov = iov;
-    m.iovlen = body > 0 ? 2 : 1;
-    m.control = n > 0 ? control : nullptr;
-    m.controllen = n > 0 ? cmsg_space(expected * sizeof(int)) : 0;
-    do {
-        r = okl::sys(okl::nr_recvmsg, fd, reinterpret_cast<okl_long>(&m), msg_cmsg_cloexec);
-    } while (okl::interrupted(r));
-    if (okl::failed(r)) return okl::translate(r);
+    for (;;) {
+        if (wait) {
+            const okl_long r = look(0);
+            if (okl::failed(r)) return okl::translate(r);
+        }
+        turn taking(fd);
+        okl_long r = look(okl::msg_dontwait);
+        if (r == -okl::e_again && wait) continue;          // another context had it
+        if (okl::failed(r)) return okl::translate(r);
+        if (r == 0) return kal_err_closed;                 // every packet has its count: zero is the end
+        if (static_cast<okl_uptr>(r) < sizeof(kal_u32) || head[0] > kMaxHandles) return kal_err_io;
+        n = head[0];
+        const okl_uptr head_len = (1 + n) * sizeof(kal_u32);
+        if (static_cast<okl_uptr>(r) < head_len) return kal_err_io;
+        const kal_uintptr body = static_cast<kal_uintptr>(r) - head_len;
+        *len = body;
+        *count = n;
+        if (body > room || n > slots) return kal_err_no_space;
+
+        expected = n;
+        for (kal_uintptr i = 0; i < n; ++i) if ((head[1 + i] & kApart) != 0) expected += 2;
+
+        // Taken: the packet, and its descriptors installed close-on-exec.
+        kiovec iov[2] = { { head, head_len }, { bytes, body } };
+        m = kmsghdr{};
+        m.iov = iov;
+        m.iovlen = body > 0 ? 2 : 1;
+        m.control = n > 0 ? control : nullptr;
+        m.controllen = n > 0 ? cmsg_space(expected * sizeof(int)) : 0;
+        do {
+            r = okl::sys(okl::nr_recvmsg, fd, reinterpret_cast<okl_long>(&m), msg_cmsg_cloexec | okl::msg_dontwait);
+        } while (okl::interrupted(r));
+        if (r == -okl::e_again && wait) continue;          // another program had it
+        if (okl::failed(r)) return okl::translate(r);
+        break;
+    }
     int received[kMaxCarried];
     kal_uintptr got = 0;
     if (n > 0 && m.controllen >= cmsg_len(0)) {
@@ -300,7 +328,7 @@ int okl_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_l
     okl_long alen = 0;
     const okl::directory dir(base.h);
     if (const int rc = okl::local_address(dir, name, len, addr, alen); rc != kal_ok) return rc;
-    const okl_long fd = okl::sys(okl::nr_socket, af_unix, sock_seqpacket | sock_cloexec, 0);
+    const okl_long fd = okl::sys(okl::nr_socket, af_unix, sock_seqpacket | sock_cloexec | okl::sock_nonblock, 0);
     if (okl::failed(fd)) return okl::translate(fd);
     if (const okl_long r = okl::sys(okl::nr_bind, fd, reinterpret_cast<okl_long>(addr), alen); okl::failed(r)) {
         okl::sys(okl::nr_close, fd);
@@ -312,18 +340,6 @@ int okl_channel_listen_at(kal_dir base, const char* name, kal_uintptr len, kal_l
     }
     out->h = okl::pack(static_cast<int>(fd));
     return kal_ok;
-}
-
-int okl_channel_accept(kal_listener l, kal_conn* out) {
-    const int fd = okl::unpack(l.h);
-    if (fd < 0 || out == nullptr) return kal_err_invalid;
-    for (;;) {
-        const okl_long r = okl::sys(okl::nr_accept4, fd, 0, 0, sock_cloexec);
-        if (okl::interrupted(r)) continue;
-        if (okl::failed(r)) return okl::translate(r);
-        out->h = okl::pack(static_cast<int>(r));
-        return kal_ok;
-    }
 }
 
 int okl_channel_connect_at(kal_dir base, const char* name, kal_uintptr len, okl_u64 ns, kal_conn* out) {
@@ -394,7 +410,7 @@ int okl_stream_send(int fd, const void* bytes, kal_uintptr len, const kal_handle
 // Bytes, and the descriptors that arrived with them, each received as a file (the peer conveys no
 // kind). With no room for handles, what arrives beside the bytes is released by the kernel.
 int okl_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
-                       kal_handle* handles, kal_uintptr slots, kal_uintptr* count) {
+                       kal_handle* handles, kal_uintptr slots, kal_uintptr* count, bool wait) {
     if (fd < 0 || got == nullptr || count == nullptr || (room > 0 && bytes == nullptr)
         || (slots > 0 && handles == nullptr))
         return kal_err_invalid;
@@ -408,7 +424,7 @@ int okl_stream_receive(int fd, void* bytes, kal_uintptr room, kal_uintptr* got,
     m.controllen = slots > 0 ? sizeof control : 0;
     okl_long r;
     do {
-        r = okl::sys(okl::nr_recvmsg, fd, reinterpret_cast<okl_long>(&m), msg_cmsg_cloexec);
+        r = okl::sys(okl::nr_recvmsg, fd, reinterpret_cast<okl_long>(&m), msg_cmsg_cloexec | (wait ? 0 : okl::msg_dontwait));
     } while (okl::interrupted(r));
     if (okl::failed(r)) return okl::translate(r);
     *got = static_cast<kal_uintptr>(r);

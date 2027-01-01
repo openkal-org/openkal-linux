@@ -2933,6 +2933,22 @@ origin unit_origin_of(const unit_identity& u) {
         return origin::another_space;
     return origin::here;
 }
+// A group's leader leaves it for a group that is there, and for none that it would make: a child makes one, and is
+// ended once this program is in it. That child ends without a signal, and is waited for by nobody who asks for any.
+bool leaves_for_its_own_group() {
+    constexpr okl_long kill_signal = 9, every_child = 0x40000000 /* __WALL */;
+    const okl_long child = okl::sys(okl::nr_clone,0,0,0,0,0);
+    if (child < 0) return false;
+    if (child == 0) {
+        okl::ktimespec at_most{10,0};    // whoever would end it may have ended
+        okl::sys(okl::nr_ppoll,0,0,reinterpret_cast<okl_long>(&at_most),0,0);
+        for (;;) okl::sys(okl::nr_exit_group,0);
+    }
+    const bool made = !okl::failed(okl::sys(okl::nr_setpgid,child,child)) && !okl::failed(okl::sys(okl::nr_setpgid,0,child));
+    okl::sys(okl::nr_kill,child,kill_signal);
+    while (okl::sys(okl::nr_wait4,child,0,every_child,0) == -okl::e_intr) {}
+    return made;
+}
 // Whether this environment lets a reference be made: read once, since the
 // answer is a property of where the program runs.
 bool units_observable() {
@@ -3007,16 +3023,16 @@ int kal_process_job_retire(kal_job job, const char* reference, kal_uintptr lengt
     const auto anchor = static_cast<okl_long>(continuation->id);
     if (!started_ticks(anchor,birth) || ticks_to_ns(birth) != continuation->started_ns
         || stat_state(anchor) == 'Z' || stat_state(anchor) == 'X') return kal_ok;
+    // Zero is a group this space has no number for: its leader is outside. It is not this unit, which has one.
     const auto destination = okl::sys(okl::nr_getpgid,anchor);
-    if (destination <= 0 || destination == static_cast<okl_long>(u.group)) return kal_ok;
-    const auto current = okl::sys(okl::nr_getpgid,0);
-    if (current == static_cast<okl_long>(u.group)) {
-        if (okl::failed(okl::sys(okl::nr_setpgid,0,destination))) return kal_ok;
-    } else if (current != destination) return kal_ok;
+    if (destination < 0 || destination == static_cast<okl_long>(u.group)) return kal_ok;
+    if (okl::sys(okl::nr_getpgid,0) == static_cast<okl_long>(u.group)
+        && (destination == 0 || okl::failed(okl::sys(okl::nr_setpgid,0,destination)))
+        && !leaves_for_its_own_group()) return kal_ok;
     if (!started_ticks(anchor,birth) || ticks_to_ns(birth) != continuation->started_ns
         || stat_state(anchor) == 'Z' || stat_state(anchor) == 'X'
         || okl::sys(okl::nr_getpgid,anchor) != destination
-        || okl::sys(okl::nr_getpgid,0) != destination) return kal_ok;
+        || okl::sys(okl::nr_getpgid,0) == static_cast<okl_long>(u.group)) return kal_ok;
     return kal_process_job_observe(job,reference,length,state);
 }
 }

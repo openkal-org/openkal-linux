@@ -3,57 +3,34 @@
 #include "endpoint.h"
 #include "internal.h"
 #include "interface.h"
+#include "without_waiting.h"
 #include <openkal/timeout.h>
 #include <openkal/time.h>
 
 namespace okl { int child_outcome(okl_long pid, bool block, int* status, int* terminated, bool& ended); }
 
-// openkal.timeout upon ppoll(2) and wait4(2).
+// openkal.timeout upon ppoll(2), transfers that do not wait, and wait4(2).
 //
-// THE BOUND IS APPLIED BEFORE THE OPERATION AND NOT DURING IT. ppoll reports
-// whether a descriptor would transfer without blocking, so a bounded read is a
-// bounded wait for readiness followed by the ordinary read. This is what the
-// environment already does at the point of the call, which is why clause 6.3
-// records readiness notification as the alternative that was NOT adopted: an
-// interface reporting readiness would oblige an implementation to maintain a set
-// and a context of its own, and this one obliges it to maintain nothing.
+// A BOUNDED OPERATION IS A BOUNDED WAIT FOR READINESS AND A TRANSFER THAT DOES NOT WAIT, for as long
+// as one finds nothing and the bound is not over (without_waiting.h). Readiness is reported to every
+// context that waits for one thing, so a report is no promise that the thing is still there; a
+// transfer that waited would wait for the next, past the bound (openkal 0.27.9, clause 6.6).
 //
-// The bound is therefore upon the WAIT and not upon the transfer. A read that
-// becomes ready within the bound and then transfers slowly is not interrupted,
-// which is the behaviour every environment's own bounded read has.
+// The bound is therefore upon the WAIT: a transfer that has begun is not interrupted. What cannot be
+// held is said in without_waiting.cpp.
 
 namespace {
 
-// A duration of zero denotes no bound, which is the convention kal_task_wait
-// establishes. ppoll expresses that by being given no timespec at all.
-const okl::ktimespec* bound_of(kal_u64 ns, okl::ktimespec& storage) {
-    if (ns == 0) return nullptr;
-    storage.sec  = static_cast<okl_i64>(ns / 1000000000ull);
-    storage.nsec = static_cast<okl_i64>(ns % 1000000000ull);
-    return &storage;
-}
-
-// Waits for one descriptor. Reports kal_ok when it is ready, kal_err_again when
-// the bound expired, and a translated error otherwise.
-int await(int fd, short events, kal_u64 ns) {
-    okl::kpollfd p{ fd, events, 0 };
-    okl::ktimespec ts{};
-    const okl::ktimespec* to = bound_of(ns, ts);
-
-    for (;;) {
-        const okl_long r = okl::sys(okl::nr_ppoll, reinterpret_cast<okl_long>(&p),
-                                    1, reinterpret_cast<okl_long>(to), 0, 0);
-        // AN INTERRUPTED WAIT IS NOT RETRIED WITH THE WHOLE BOUND AGAIN.
-        //
-        // Retrying with the original duration would make the bound restart at
-        // every signal, so a program on a system that delivers them regularly
-        // would wait without end while appearing to be bounded. ppoll leaves the
-        // caller's timespec untouched, so there is nothing to resume from, and
-        // the honest report is that the operation did not complete.
-        if (okl::interrupted(r)) return kal_err_again;
-        if (okl::failed(r)) return okl::translate(r);
-        if (r == 0) return kal_err_again;   // the bound expired
-        return kal_ok;
+// The bound over `once', a transfer that does not wait: what it answers, or -kal_err_again.
+template <class F>
+kal_intptr within(int fd, short events, okl_u64 until, F once) {
+    for (unsigned missed = 0;;) {
+        if (const int rc = okl::await(fd, events, until); rc != kal_ok) return -rc;
+        const okl_long r = once();
+        if (okl::interrupted(r)) continue;
+        if (r != -okl::e_again) return okl::failed(r) ? -okl::translate(r) : static_cast<kal_intptr>(r);
+        if (okl::over(until)) return -kal_err_again;
+        okl::step_back(++missed, until);
     }
 }
 
@@ -93,15 +70,25 @@ kal_intptr kal_timeout_read(kal_stream s, void* buf, kal_uintptr len, kal_u64 ns
     // would turn a call that always succeeds into one that can expire.
     if (len == 0) return 0;
 
-    if (const int rc = await(stream_fd(s), okl::poll_in, ns); rc != kal_ok) return -rc;
-    return kal_stream_read(s, buf, len);
+    const int fd = stream_fd(s);
+    return within(fd, okl::poll_in, okl::deadline(ns), [&] { return okl::take_now(fd, buf, len); });
 }
 
+// The whole buffer, or what had moved when the bound was over or a condition was met (clause 7.4):
+// the room a report stands for may be less than what is to be written.
 kal_intptr kal_timeout_write(kal_stream s, const void* buf, kal_uintptr len, kal_u64 ns) {
     if (len == 0) return 0;
 
-    if (const int rc = await(stream_fd(s), okl::poll_out, ns); rc != kal_ok) return -rc;
-    return kal_stream_write(s, buf, len);
+    const int fd = stream_fd(s);
+    const okl_u64 until = okl::deadline(ns);
+    const auto* from = static_cast<const unsigned char*>(buf);
+    kal_uintptr done = 0;
+    for (;;) {
+        const kal_intptr n = within(fd, okl::poll_out, until, [&] { return okl::give_now(fd, from + done, len - done); });
+        if (n <= 0) return done != 0 ? static_cast<kal_intptr>(done) : n;
+        done += static_cast<kal_uintptr>(n);
+        if (done == len || okl::over(until)) return static_cast<kal_intptr>(done);
+    }
 }
 
 // THE TWO OPERATIONS BELOW DO DECODE, AND THAT IS NOT AN INCONSISTENCY WITH THE
@@ -116,8 +103,14 @@ int kal_timeout_accept(kal_listener l, kal_u64 ns, kal_conn* out) {
     const int fd = okl::unpack(l.h);
     if (fd < 0) return kal_err_invalid;
 
-    if (const int rc = await(fd, okl::poll_in, ns); rc != kal_ok) return rc;
-    return kal_conn_accept(l, out);   // a stream or a message listener (openkal 0.27)
+    const okl_u64 until = okl::deadline(ns);
+    for (unsigned missed = 0;;) {
+        if (const int rc = okl::await(fd, okl::poll_in, until); rc != kal_ok) return rc;
+        const int e = okl::accept_now(fd, out);   // a stream or a message listener (openkal 0.27)
+        if (e != kal_err_again) return e;
+        if (okl::over(until)) return kal_err_again;
+        okl::step_back(++missed, until);
+    }
 }
 
 int kal_timeout_conn_open(kal_uintptr shape, const kal_place* at, kal_u64 ns, kal_conn* out) {
@@ -129,8 +122,14 @@ kal_intptr kal_timeout_recv_from(kal_datagram d, void* buf, kal_uintptr len,
     const int fd = okl::unpack(d.h);
     if (fd < 0) return -kal_err_invalid;
 
-    if (const int rc = await(fd, okl::poll_in, ns); rc != kal_ok) return -rc;
-    return kal_datagram_recv_from(d, buf, len, from);
+    const okl_u64 until = okl::deadline(ns);
+    for (unsigned missed = 0;;) {
+        if (const int rc = okl::await(fd, okl::poll_in, until); rc != kal_ok) return -rc;
+        const kal_intptr n = okl_datagram_recv(d, buf, len, from, false);
+        if (n != -kal_err_again) return n;
+        if (okl::over(until)) return n;
+        okl::step_back(++missed, until);
+    }
 }
 
 int kal_timeout_wait_process(kal_process p, kal_u64 ns, int* status, int* terminated) {

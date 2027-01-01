@@ -173,6 +173,8 @@ enum : okl_long {
     // openkal 0.27.6: a directory's names watched, and who may use a file carried over
     nr_inotify_init1 = 294, nr_inotify_add_watch = 254, nr_inotify_rm_watch = 255,
     nr_setxattr = 188, nr_removexattr = 197, nr_fgetxattr = 193,
+    // openkal 0.27.9: transfers that do not wait (without_waiting.cpp)
+    nr_splice = 275, nr_preadv2 = 327, nr_pwritev2 = 328,
 };
 
 #elif defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64)
@@ -364,6 +366,7 @@ enum : okl_long {
     // (arch/riscv/include/uapi/asm/unistd.h, __NR_arch_specific_syscall + 15).
     nr_riscv_flush_icache = 259,
 #endif
+    nr_splice = 76, nr_preadv2 = 286, nr_pwritev2 = 287,
 };
 
 #elif defined(__i386__)
@@ -484,6 +487,7 @@ enum : okl_long {
     nr_llseek = 140, nr_mmap2 = 192, nr_ftruncate64 = 194, nr_pread64_32 = 180,
     nr_pwrite64_32 = 181, nr_clock_nanosleep_time64 = 407, nr_fstatfs64 = 269,
     nr_set_thread_area = 243,
+    nr_splice = 313, nr_preadv2 = 378, nr_pwritev2 = 379,
 };
 
 #else
@@ -1107,7 +1111,7 @@ enum { v_time = 5, v_min = 6 };
 // beyond the object.
 enum : okl_long {
     af_inet = 2, af_inet6 = 10,
-    sock_stream = 1, sock_dgram = 2, sock_cloexec = 02000000,
+    sock_stream = 1, sock_dgram = 2, sock_cloexec = 02000000, sock_nonblock = 04000,
     ipproto_tcp = 6, ipproto_udp = 17,
     sol_socket = 1, so_reuseaddr = 2, so_broadcast = 6,
 };
