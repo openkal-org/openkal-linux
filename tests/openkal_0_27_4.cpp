@@ -295,6 +295,12 @@ UTest confinement{"a_confined_shell_finds_its_grants_and_no_program_outside", []
     kal::process::close(outside);
     kal::process::close_pipe(unread);
 
+    // The computer has the name it had, and it is the start's own: whoever started it may give another without renaming this one.
+    char here[256]{};
+    const auto names = ::readlink("/proc/self/ns/uts", here, sizeof here - 1);
+    o = sh.run("cat /proc/sys/kernel/hostname; readlink /proc/self/ns/uts");
+    expect(o.said.starts_with(text_of("/proc/sys/kernel/hostname")) && names > 0 && !o.said.ends_with(std::string{here} + "\n")) << o.said << here;
+
     o = sh.run("kill -TERM $$; echo not reached");
     expect(o.terminated == 1 && o.status == SIGTERM && o.said.empty()) << "a program ended by a signal is reported so (" << o.terminated << ", " << o.status << ")";
 

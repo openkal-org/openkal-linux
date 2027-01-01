@@ -44,7 +44,7 @@ using okl::text;
 template <class T> okl_long as(T* p) { return reinterpret_cast<okl_long>(p); }
 
 constexpr okl_long kUserSpace = 0x10000000, kNameSpace = 0x00020000, kProcessSpace = 0x20000000,
-                   kNetworkSpace = 0x40000000, kMessageSpace = 0x08000000;
+                   kNetworkSpace = 0x40000000, kMessageSpace = 0x08000000, kComputersName = 0x04000000;
 constexpr okl_long kShareMemory = 0x100, kWaitForStart = 0x4000, kCallersChild = 0x8000, kChildSignal = 17;
 constexpr okl_long kNoSetuser = 2, kNoDevices = 4, kNoPrograms = 8, kWithBeneath = 1 << 14, kReceives = 1 << 19;
 constexpr okl_long kBeneath = 0x8000 /* AT_RECURSIVE */, kFromDescriptor = 4, kDetach = 2;
@@ -711,6 +711,9 @@ void stamp(char** envp) {
         for (;;) { }
     }
 
+    // The name its computer has is one of its own, and the same until whoever started it gives another, from outside. Nothing is claimed of
+    // that: a kernel made without such names keeps the one it has.
+    sys(nr_unshare, kComputersName);
     int begun[2] = { -1, -1 };
     m.must(sys(nr_pipe2, as(begun), o_cloexec));
     const okl_long first = sys(nr_clone, kChildSignal, 0, 0, 0, 0);
