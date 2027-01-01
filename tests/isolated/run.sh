@@ -29,7 +29,7 @@ collect() {    # <name> [quiet]
 }
 
 # What is left of the processes a service started, when the service ends.
-alive() { adb shell "[ -d /proc/$1 ] && ! grep -q '^State:.*Z' /proc/$1/status && echo alive || echo gone" | tr -d '\r'; }
+alive() { adb shell "[ -d /proc/$1 ] && ! grep -q '^State:.*Z' /proc/$1/status && echo alive || echo gone" < /dev/null | tr -d '\r'; }    # adb would read the loop's lines
 orphans() {    # <label>
     local line="$1 service=$(alive "$(seen '^ISO 5 ends-bound' | head -1 | sed -E 's/.*isolated_pid=([0-9]+).*/\1/' | tr -d '\r')")"
     while read -r how pid; do line+=" $how=$(alive "$pid")"; done < <(seen '^ISO 5 orphan ' | tr -d '\r' | sed -E 's/^ISO 5 orphan ([^ ]+) pid=([0-9]+)/\1 \2/')
