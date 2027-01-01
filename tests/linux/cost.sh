@@ -4,8 +4,9 @@
 #
 #   tests/linux/cost.sh <starter> [<rounds>]
 #
-# On GitHub's machines a build of 120 small files takes 9 to 10 % longer, and a program that bash starts 0.13 ms (x86_64) or 0.18 ms
-# (aarch64; 2026-12-30). Where STRICT is set, 15 % and 0.3 ms are a failure: these machines differ among each other by half.
+# On GitHub's machines a build of 120 small files takes 7 to 12 % longer, and a program that bash starts 26 to 47 % longer, 0.12 to 0.3 ms
+# (2027-01-01, 0.28.17). These machines differ among each other by half, so a start is held against the same one by itself: where STRICT is
+# set, 15 % and 60 % are a failure.
 set -uo pipefail
 starter="$(realpath "$1")"; rounds="${2:-5}"
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT; cd "$work"
@@ -62,5 +63,5 @@ done
 a=$(least < starts.itself); b=$(least < starts.named); c=$(least < build.itself); d=$(least < build.named)
 awk -v a="$a" -v b="$b" -v c="$c" -v d="$d" -v strict="${STRICT:-}" 'BEGIN {
     more = (b - a) / 500 / 1000; slower = (d - c) * 100 / c
-    printf "a start: %.2f ms, %+.3f ms\na build: %.0f ms, %+.1f %%\n", a / 500 / 1000, more, c / 1000, slower
-    if (strict != "" && (more > 0.3 || slower > 15)) { print "more than it may be"; exit 1 } }'
+    printf "a start: %.2f ms, %+.3f ms, %+.0f %%\na build: %.0f ms, %+.1f %%\n", a / 500 / 1000, more, (b - a) * 100 / a, c / 1000, slower
+    if (strict != "" && ((b - a) * 100 / a > 60 || slower > 15)) { print "more than it may be"; exit 1 } }'
