@@ -31,11 +31,17 @@ int kal_space_start(void (*entry)(void*), void* arg, void* stack_top,
     // which occurred and has no decision resting upon it.
     (void)stack_top;
 
+    okl::ksigset before {};
+    const bool held = okl::hold_requests(before);
     const okl_long child = okl::sys(okl::nr_clone, 17 /* SIGCHLD */, 0, 0, 0, 0);
+    if (child == 0) {
+        okl::unclaim_all();
+        okl::forget_requests();
+    }
+    if (held) okl::let_requests(before);
     if (okl::failed(child)) return okl::translate(child);
 
     if (child == 0) {
-        okl::unclaim_all();
         entry(arg);
         // THE ENTRY IS NOT REQUIRED TO RETURN, AND IF IT DOES THE CONTEXT ENDS.
         //

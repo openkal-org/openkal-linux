@@ -1829,6 +1829,44 @@ bool arm_one(int signo) {
 
 }  // namespace
 
+// A COPY OF THE PROGRAM HAS TAKEN NOTHING OVER (0.28.19). The handler is the
+// kernel's to copy with the address space, and whoever waits upon the word is
+// not: of the program's contexts the copy has the one that made it. So a
+// request to the copy changed a word nobody looked at, and the copy went on
+// (measured: a shell under okrun, whose loader had taken the requests, and
+// `(while :; do :; done) & kill $!'). Taking requests over is what a program
+// does by asking for the word (process.h, 0.17), and the copy is another
+// program: until it asks, a request ends it. Only what this file arranged is
+// undone; a program that arranged one itself since keeps it.
+//
+// THE REQUESTS WAIT WHILE THE COPY IS MADE. One that came between the kernel's
+// copy and the lines below was counted on the word, which they set back, and was
+// lost: a shell that starts a job and ends it at once does exactly that. They
+// wait whether or not they were taken over, for another context may be doing it
+// now: a loader takes them on a context of its own as the program begins.
+extern "C++" bool okl::hold_requests(ksigset& before) {
+    const ksigset these = ksigset{1} << 14 | ksigset{1} << 1 | ksigset{1};
+    return !failed(sys(nr_rt_sigprocmask, 0 /* SIG_BLOCK */, reinterpret_cast<okl_long>(&these),
+                       reinterpret_cast<okl_long>(&before), sizeof before));
+}
+extern "C++" void okl::let_requests(const ksigset& before) {
+    sys(nr_rt_sigprocmask, 2 /* SIG_SETMASK */, reinterpret_cast<okl_long>(&before), 0, sizeof before);
+}
+extern "C++" void okl::forget_requests() {
+    if (__atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == 0) return;
+    constexpr int kTaken[] = {15, 2, 1};
+    for (const int signo : kTaken) {
+        k_sigaction by_default {}, had {};
+        if (failed(sys(nr_rt_sigaction, signo, reinterpret_cast<okl_long>(&by_default),
+                       reinterpret_cast<okl_long>(&had), sizeof had.mask))) continue;
+        if (had.handler != reinterpret_cast<void*>(&stop_handler))
+            sys(nr_rt_sigaction, signo, reinterpret_cast<okl_long>(&had), 0, sizeof had.mask);
+    }
+    g_stop_word = 0;
+    g_stop_signal = 0;
+    __atomic_store_n(&g_stop_armed, 0, __ATOMIC_RELEASE);
+}
+
 // ARMED ON THE FIRST ENQUIRY AND NOT AT STARTUP. A program that never asks
 // keeps the default action, which is what every program that has never heard of
 // this operation expects --- and it is the only arrangement under which adding
@@ -1838,10 +1876,14 @@ bool arm_one(int signo) {
 // program's, and taking it over would leave the program running after it was asked to end.
 const kal_u32* kal_process_stop_requested(void) {
     if (okl::lent()) return nullptr;
-    // THREE STATES AND NOT TWO: not yet tried, armed, refused. A second
-    // caller is told what the first found rather than arming again.
+    // FOUR STATES: not yet tried, being armed (2), armed, refused. A second
+    // caller is told what the first found rather than arming again; one that
+    // comes while it is being armed does the same once more, which changes
+    // nothing. A copy made in between is told by it that there is something to
+    // undo (`forget_requests', 0.28.19).
     int state = __atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE);
-    if (state == 0) {
+    if (state == 0 || state == 2) {
+        __atomic_store_n(&g_stop_armed, 2, __ATOMIC_RELEASE);
         // SIGTERM, SIGINT and SIGHUP (0.18.1): the terminal that started a
         // program closing is a request to end it as much as the other two, and
         // a program that took the requests over and not this one was ended by

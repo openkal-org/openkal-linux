@@ -2,6 +2,13 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.19 mends (openkal 0.27.10, entry 88)
+
+**A request ends a copy of a program that took its requests over.** `kal_space_start` copied the handler that counts requests on the word of
+`kal_process_stop_requested`, and not the contexts that wait upon it: a request to the copy changed a word nobody looked at. In the copy the
+requests are the environment's again until it asks for the word itself, which is zero then; they wait while the copy is made, so that none is
+lost, which is two calls more for a copy.
+
 ## What 0.28.18 adds
 
 **A confined start has a name of its computer that is its own** (a UTS namespace). It is this computer's until whoever started the program
