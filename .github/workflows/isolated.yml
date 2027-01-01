@@ -1,0 +1,48 @@
+name: isolated
+
+# A PROTOTYPE, ON A BRANCH THAT IS NOT TO BE MERGED: what an Android system allows a service with `isolatedProcess' (tests/isolated/).
+# ci.yml runs on main and on pull requests; a push to this branch starts this alone.
+on:
+  push:
+    branches: [android-isolated]
+
+jobs:
+  isolated:
+    name: an isolated process (Android, API ${{ matrix.api }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 35, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - name: The emulator has the processors
+        run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: The compiler, a static busybox and the specification
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq > /dev/null; sudo apt-get install -y -qq clang-18 lld-18 busybox-static > /dev/null
+          file "$(command -v busybox)"; busybox | head -1
+          git clone --quiet https://github.com/openkal-org/openkal.git .spec
+      - name: The loader and the application
+        run: |
+          set -euo pipefail
+          OPENKAL_INCLUDE="$PWD/.spec/include" bash tools/linux-programs.sh "$RUNNER_TEMP/starter" /usr/lib/llvm-18/bin
+          bash tests/isolated/build.sh "$RUNNER_TEMP/iso.apk" "$RUNNER_TEMP/starter" "$(command -v busybox)"
+      - name: The phases
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          force-avd-creation: false
+          ram-size: 4096M
+          emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: timeout 1000 bash tests/isolated/run.sh "$RUNNER_TEMP/iso.apk" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-api${{ matrix.api }}
+          path: ${{ runner.temp }}/out

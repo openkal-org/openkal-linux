@@ -191,9 +191,11 @@ extern "C" int main(int argc, char** argv, char** envp) {
     static kal_preopen grants[32];
     kal_uintptr count = 0;
     const char* here = "/";
+    const char* as = nullptr;
     for (; i < argc && !okl::equal(argv[i], "--"); ++i) {
         char* s = argv[i];
         if (okl::equal(s, "-C")) { here = argv[++i]; continue; }
+        if (okl::equal(s, "-0")) { as = argv[++i]; continue; }    // the program's argument zero (a prototype's: tests/isolated)
         char* e = s;
         while (*e && *e != '=') ++e;
         if (!*e) ends(s, 0);
@@ -217,6 +219,7 @@ extern "C" int main(int argc, char** argv, char** envp) {
     static kal_uintptr lengths[256], theirs[512];
     kal_uintptr n = 0, m = 0;
     for (int k = i; k < argc; ++k, ++n) words[n] = argv[k], lengths[n] = okl::length(argv[k]);
+    if (as != nullptr) words[0] = as, lengths[0] = okl::length(as);
     for (; envp[m] != nullptr; ++m) theirs[m] = okl::length(envp[m]);
     // The program is what its name finds there, in the grant of the longest name that holds it: this system may have none of that name.
     const char* program = argv[i] + 1;
