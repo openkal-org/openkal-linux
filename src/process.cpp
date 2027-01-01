@@ -1841,9 +1841,10 @@ bool arm_one(int signo) {
 //
 // THE REQUESTS WAIT WHILE THE COPY IS MADE. One that came between the kernel's
 // copy and the lines below was counted on the word, which they set back, and was
-// lost: a shell that starts a job and ends it at once does exactly that.
+// lost: a shell that starts a job and ends it at once does exactly that. They
+// wait whether or not they were taken over, for another context may be doing it
+// now: a loader takes them on a context of its own as the program begins.
 extern "C++" bool okl::hold_requests(ksigset& before) {
-    if (__atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE) == 0) return false;
     const ksigset these = ksigset{1} << 14 | ksigset{1} << 1 | ksigset{1};
     return !failed(sys(nr_rt_sigprocmask, 0 /* SIG_BLOCK */, reinterpret_cast<okl_long>(&these),
                        reinterpret_cast<okl_long>(&before), sizeof before));
@@ -1875,10 +1876,14 @@ extern "C++" void okl::forget_requests() {
 // program's, and taking it over would leave the program running after it was asked to end.
 const kal_u32* kal_process_stop_requested(void) {
     if (okl::lent()) return nullptr;
-    // THREE STATES AND NOT TWO: not yet tried, armed, refused. A second
-    // caller is told what the first found rather than arming again.
+    // FOUR STATES: not yet tried, being armed (2), armed, refused. A second
+    // caller is told what the first found rather than arming again; one that
+    // comes while it is being armed does the same once more, which changes
+    // nothing. A copy made in between is told by it that there is something to
+    // undo (`forget_requests', 0.28.19).
     int state = __atomic_load_n(&g_stop_armed, __ATOMIC_ACQUIRE);
-    if (state == 0) {
+    if (state == 0 || state == 2) {
+        __atomic_store_n(&g_stop_armed, 2, __ATOMIC_RELEASE);
         // SIGTERM, SIGINT and SIGHUP (0.18.1): the terminal that started a
         // program closing is a request to end it as much as the other two, and
         // a program that took the requests over and not this one was ended by
