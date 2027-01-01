@@ -33,6 +33,14 @@ static void* waits(void* pipe) {
 }
 static __attribute__((noinline)) int through(int (*f)(int)) { return f(1); }
 
+static int mappings(void) {
+    static char b[65536];
+    int n = 0; const int f = open("/proc/self/maps", O_RDONLY);
+    for (long r; (r = read(f, b, sizeof b)) > 0;) for (long i = 0; i < r; ++i) n += b[i] == '\n';
+    close(f);
+    return n;
+}
+
 int main(int n, char** v) {
     char* const hole = mmap(0, 3 * 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     munmap(hole + 65536, 65536);
@@ -56,14 +64,21 @@ int main(int n, char** v) {
     int adds(int x) { return x + four; }    // is made on the stack
     printf("on the stack: %d\n", n > 1 ? through(adds) : 0);
 
-    // Its library is opened and closed until its calls are answered without a signal, and after that.
-    for (int i = 0; n > 1 && i < 8; ++i) {
-        void* const lib = dlopen(v[1], RTLD_NOW);
-        long (*opens_it)(const char*) = lib ? (long (*)(const char*))dlsym(lib, "opens_it") : 0;
-        const long f = opens_it ? opens_it("/usr") : -1;
-        if (f < 0) printf("the library, time %d: %s\n", i, lib ? "cannot open" : dlerror());
-        else close((int)f);
-        if (lib) dlclose(lib);
+    // A library is opened and closed until its calls are answered without a signal, and after that; and it leaves nothing behind.
+    for (int k = 1; k < n; ++k) {
+        int before = 0;
+        for (int i = 0; i < 24; ++i) {
+            void* const lib = dlopen(v[k], RTLD_NOW);
+            for (int j = 0; j < 2; ++j) {
+                long (*opens_it)(const char*) = lib ? (long (*)(const char*))dlsym(lib, j == 0 ? "opens_it" : "opens_so") : 0;
+                const long f = opens_it ? opens_it("/usr") : -1, g = opens_it ? opens_it("/usr/none") : 0;
+                if (f < 0 || g != -ENOENT) printf("library %d, time %d, %d: %s\n", k, i, j, lib ? "opens it otherwise" : dlerror());
+                else close((int)f);
+            }
+            if (lib) dlclose(lib);
+            if (i == 11) before = mappings();
+        }
+        printf("library %d leaves behind: %d\n", k, mappings() - before);
     }
 
     char fifo[4096]; snprintf(fifo, sizeof fifo, "%s/a pipe", getenv("W")); mkfifo(fifo, 0600);

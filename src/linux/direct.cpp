@@ -3,7 +3,8 @@
 // ON aarch64 the instruction is four bytes, and so is a jump. It reaches 128 MiB, so what it jumps to is laid near.
 //
 // ON x86_64 it is two bytes. Where `mov $number, %eax' stands before it, which is so in every C library, that is replaced, and the
-// instruction itself stays: whoever is between the two at that moment, or jumps there, comes by the signal.
+// instruction itself stays: whoever is between the two at that moment, or jumps there, comes by the signal. What stands between them,
+// the call's other arguments as a compiler puts them, stays as well, and is done again where the jump goes.
 //
 // WHAT IS WRITTEN IS NEVER WRITTEN WHERE IT RUNS: a page is copied, changed, made executable and moved over the one it replaces. No
 // page can be written and run at once, no thread sees half of a change, and Android forbids changing a file's page in place.
@@ -69,7 +70,7 @@ struct set {
             c_mknodat, c_renameat, c_renameat2, c_linkat, c_symlinkat, c_fchmodat, c_fchmodat2, c_fchownat, c_utimensat, c_truncate, c_statfs,
             c_getxattr, c_lgetxattr, c_listxattr, c_llistxattr, c_setxattr, c_lsetxattr, c_removexattr, c_lremovexattr, c_inotify_add_watch,
             c_connect, c_bind, c_getsockname, c_getpeername, c_accept, c_accept4, c_recvfrom, c_sendmsg, c_sendmmsg, c_fchdir, c_dup, c_fcntl, c_ioctl, c_execveat, c_name_to_handle_at, c_rt_sigaction, c_rt_sigprocmask, c_rt_sigsuspend, c_openat2, c_clone3,
-            c_io_uring_setup, c_sigaltstack, c_ppoll, c_epoll_pwait, c_epoll_pwait2, c_pselect6, c_sendto, c_close, c_dup3, c_close_range, c_mmap, c_mprotect,
+            c_io_uring_setup, c_sigaltstack, c_ppoll, c_epoll_pwait, c_epoll_pwait2, c_pselect6, c_sendto, c_close, c_dup3, c_close_range, c_mmap, c_mprotect, c_munmap,
 #if defined(__x86_64__)
             c_open, c_stat, c_lstat, c_access, c_readlink, c_creat, c_rename, c_mkdir, c_rmdir, c_link, c_unlink, c_symlink, c_chmod,
             c_chown, c_lchown, c_utime, c_utimes, c_futimesat, c_mknod, c_dup2, c_poll, c_select, c_epoll_wait,
@@ -96,25 +97,48 @@ counted g_counted[256];
 void put(char* to, const void* from, okl_uptr n) { for (okl_uptr i = 0; i < n; ++i) to[i] = static_cast<const char*>(from)[i]; }
 
 #if defined(__x86_64__)
-// Where the change begins; 0: this place is left as it is.
-okl_uptr begins(okl_uptr after, okl_long n) {
-    const auto* const s = reinterpret_cast<const unsigned char*>(after - 7);
-    if ((after - 7) / g_page != (after - 1) / g_page || s[5] != 0x0f || s[6] != 0x05 || s[0] != 0xb8) return 0;
-    const int number = s[1] | s[2] << 8 | s[3] << 16 | s[4] << 24;
-    return number == n ? after - 7 : 0;
+constexpr bool kWritesNumber = true;     // in what a place jumps to
+// The length of an instruction that only puts a number or another register into a register, neither of them %rax; 0: it is another one.
+okl_uptr moves(const unsigned char* s) {
+    const unsigned char with = (s[0] & 0xf0) == 0x40 ? s[0] : 0;
+    const unsigned char* const is = s + (with != 0);
+    const auto of = [&](int bits, int upper) { return (bits & 7) | ((with & upper) != 0 ? 8 : 0); };
+    const okl_uptr n = static_cast<okl_uptr>(is - s);
+    if ((is[0] & 0xf8) == 0xb8) return (with & 8) == 0 && of(is[0], 1) != 0 ? n + 5 : 0;                                // mov $n,%r32
+    if (is[0] == 0xc7) return (is[1] & 0xf8) == 0xc0 && of(is[1], 1) != 0 ? n + 6 : 0;                                  // mov $n,%r64
+    if (is[0] == 0x89 || is[0] == 0x31) return (is[1] & 0xc0) == 0xc0 && of(is[1] >> 3, 4) != 0 && of(is[1], 1) != 0 ? n + 2 : 0;    // mov, xor
+    return 0;
 }
 
 }  // namespace
 
+spot spot_of(const unsigned char* after, const unsigned char* from) {
+    const unsigned char* const call = after - 2;
+    if (call < from || call[0] != 0x0f || call[1] != 0x05) return {};
+    for (okl_uptr between = 0; between <= kBetween && static_cast<okl_uptr>(call - from) >= between + kWritten; ++between) {
+        const unsigned char* const s = call - between - kWritten;
+        if (s[0] != 0xb8) continue;
+        // Another register's, a number of eight bytes, or half of one.
+        if (s > from && (((s[-1] & 0xf0) == 0x40 && (s[-1] & 9) != 0) || s[-1] == 0x66)) continue;
+        const unsigned char* p = s + kWritten;
+        for (okl_uptr n = 1; p < call && n != 0; p += n) n = moves(p);
+        if (p == call) return { s, between, s[1] | s[2] << 8 | s[3] << 16 | static_cast<okl_long>(static_cast<int>(static_cast<unsigned>(s[4]) << 24)) };
+    }
+    return {};
+}
 void seen_by_instructions(char*, okl_uptr) {}
 void write_jump(char* to, okl_uptr from, okl_uptr there) {
     const int by = static_cast<int>(there - (from + 5));
     to[0] = static_cast<char>(0xe9);
     put(to + 1, &by, 4);
 }
+// What stood before the call, and then
 //  0  mov $n,%eax   5  movabs $okl_lnx_enter,%r11   15  lea 25(here),%rcx   22  jmp *%r11   25  syscall   27  jmp after
-void write_part(char* to, okl_uptr at, okl_uptr after, okl_long n) {
-    const int number = static_cast<int>(n), three = 3;
+static_assert(kBetween + 32 <= kPart);
+void write_part(char* to, okl_uptr at, okl_uptr after, const spot& it) {
+    put(to, it.at + kWritten, it.between);
+    to += it.between, at += it.between;
+    const int number = static_cast<int>(it.n), three = 3;
     const okl_uptr enter = reinterpret_cast<okl_uptr>(&okl_lnx_enter);
     put(to, "\xb8", 1); put(to + 1, &number, 4);
     put(to + 5, "\x49\xbb", 2); put(to + 7, &enter, 8);
@@ -124,22 +148,23 @@ void write_part(char* to, okl_uptr at, okl_uptr after, okl_long n) {
     write_jump(to + 27, at + 27, after);
 }
 #else
-okl_uptr begins(okl_uptr after, okl_long) {
-    const auto* const w = reinterpret_cast<const okl_u32*>(after - 4);
-    // What stands before it may be on the page before, if there is one.
-    okl_uptr from = (after - 4) & ~(g_page - 1);
-    unsigned char is;
-    if (after - from < 64 && !failed(ask(nr_mincore, static_cast<okl_long>(from - g_page), static_cast<okl_long>(g_page), as(&is)))) from -= g_page;
-    return *w == 0xd4000001u && is_replaceable(w, reinterpret_cast<const okl_u32*>(from)) ? after - 4 : 0;
-}
+constexpr bool kWritesNumber = false;    // the register still has it
 okl_u32 branch(okl_uptr from, okl_uptr there) { return 0x14000000u | (static_cast<okl_u32>(static_cast<okl_long>(there - from) >> 2) & 0x03ffffffu); }
 
 }  // namespace
 
-bool is_replaceable(const okl_u32* w, const okl_u32* from) {
-    if (w[1] != 0xd65f03c0u) return true;    // ret
-    for (int back = 0; back < 10 && w > from; ++back) if (*--w == 0xaa0103e8u) return false;    // mov x8,x1
-    return true;
+// THE ONE BY WHICH A C LIBRARY ASKS WHAT A THREAD MAY BE ENDED AT (pthread_cancel) stays where it is: who ends it looks whether the thread
+// stands there. It is told its number as the second argument, and is a function's last instruction but one.
+spot spot_of(const unsigned char* after, const unsigned char* from) {
+    const auto *const w = reinterpret_cast<const okl_u32*>(after) - 1, *const first = reinterpret_cast<const okl_u32*>(from);
+    if (w < first || *w != 0xd4000001u) return {};
+    spot it{ reinterpret_cast<const unsigned char*>(w), 0, -1 };
+    for (int back = 1; back <= 10 && w - back >= first; ++back) {
+        const okl_u32 is = w[-back];
+        if (is == 0xaa0103e8u && w[1] == 0xd65f03c0u) return {};                                                   // mov x8,x1, and ret
+        if (it.n < 0 && back <= 8 && (is & 0x7fe0001fu) == 0x52800008u) it.n = (is >> 5) & 0xffff;    // mov w8,#n, or x8
+    }
+    return it;
 }
 void seen_by_instructions(char* at, okl_uptr n) {
     okl_u64 kind;
@@ -151,7 +176,7 @@ void seen_by_instructions(char* at, okl_uptr n) {
     __asm__ __volatile__("dsb ish\n isb" : : : "memory");
 }
 void write_jump(char* to, okl_uptr from, okl_uptr there) { const okl_u32 b = branch(from, there); put(to, &b, 4); }
-void write_part(char* to, okl_uptr at, okl_uptr after, okl_long) {
+void write_part(char* to, okl_uptr at, okl_uptr after, const spot&) {
     const okl_u32 code[12] = {
         0xd10083ff,               // sub sp,sp,#32
         0xa9007bfd,               // stp x29,x30,[sp]
@@ -198,8 +223,15 @@ near* near_to(okl_uptr at) {
 }
 
 void change(okl_uptr after, okl_long n) {
-    const okl_uptr from = begins(after, n);
-    if (from == 0) return;
+    okl_uptr first = (after - 1) & ~(g_page - 1);
+#if !defined(__x86_64__)
+    // What stands before it may be on the page before, if there is one.
+    unsigned char is;
+    if (after - first < 64 && !failed(ask(nr_mincore, static_cast<okl_long>(first - g_page), static_cast<okl_long>(g_page), as(&is)))) first -= g_page;
+#endif
+    const spot it = spot_of(reinterpret_cast<const unsigned char*>(after), reinterpret_cast<const unsigned char*>(first));
+    if (it.at == nullptr || (kWritesNumber && it.n != n)) return;
+    const okl_uptr from = reinterpret_cast<okl_uptr>(it.at);
     near* const p = near_to(from);
     if (p == nullptr) return;
     const okl_uptr page = from & ~(g_page - 1), at = p->at + p->used;
@@ -208,7 +240,7 @@ void change(okl_uptr after, okl_long n) {
     char* const parts = reinterpret_cast<char*>(made);
     char* const code = parts + g_page;
     __builtin_memcpy(parts, reinterpret_cast<const void*>(p->at), p->used);
-    write_part(parts + p->used, at, after, n);
+    write_part(parts + p->used, at, after, it);
     for (okl_uptr i = 0; i < g_page / sizeof(okl_uptr); ++i) reinterpret_cast<okl_uptr*>(code)[i] = reinterpret_cast<const okl_uptr*>(page)[i];
     write_jump(code + (from - page), from, at);
     seen_by_instructions(parts, 2 * g_page);

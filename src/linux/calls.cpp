@@ -82,6 +82,12 @@ unsigned kind_of(const char* outside, okl_long how = kNoFollow) {    // 0: there
     kstat st{};
     return failed(kfstatat(at_fdcwd, outside, &st, how)) ? 0 : st.mode & kKind;
 }
+// Where a directory on the way is missing nothing is there, whatever is asked, and the kernel need not say it once more.
+okl_long found(okl_long beneath, const char* name, last how, place& p) {
+    p.nowhere = false;
+    const okl_long r = find(beneath, name, how, p);
+    return failed(r) || !p.nowhere ? r : -e_noent;
+}
 bool only_read(const place& p) { return p.read_only || leads_to_read_only(p.at); }
 
 // What the kernel refuses a held program by a name (held.cpp).
@@ -92,7 +98,7 @@ constexpr bool changes_attributes(okl_long n) {
 [[gnu::noinline]] okl_long with(okl_long n, okl_long* x, int beneath, int at, last how, bool writes) {
     if (!name_there(x[at])) return -e_fault;
     place p;
-    if (const okl_long r = find(beneath < 0 ? at_fdcwd : x[beneath], name_in(x[at]), how, p); failed(r)) return r;
+    if (const okl_long r = found(beneath < 0 ? at_fdcwd : x[beneath], name_in(x[at]), how, p); failed(r)) return r;
     // As the kernel says it of a mount: what has a directory laid over it is not taken away, and what is not there is that first.
     if (n == c_unlinkat && p.point == place::at_it && (x[2] & kRemovesDirectory) != 0) return -e_busy;
     if (writes && only_read(p)) {
@@ -131,7 +137,7 @@ bool starts_with(const char* s, const char* with) {
     constexpr okl_long create = 0100, only_new = 0200, cut = 01000, no_wait = 04000, path = 010000000, writes = 3;
     place p;
     const bool follows = (flags & o_nofollow) == 0;
-    okl_long r = find(directory, name_in(name), follows && (flags & path) != 0 ? last::followed : last::kept, p);
+    okl_long r = found(directory, name_in(name), follows && (flags & path) != 0 ? last::followed : last::kept, p);
     if (failed(r)) return r;
     if ((flags & path) != 0) {
         r = kopenat(at_fdcwd, as(p.at), flags, mode);
@@ -147,7 +153,7 @@ bool starts_with(const char* s, const char* with) {
             if (const okl_long given = own_terminal(p.at, flags); given != -e_acces) return given;
         const unsigned kind = refused || may_end ? kind_of(p.at, again ? 0 : kNoFollow) : 0;
         if (follows && !again && kind == kLink) {
-            if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
+            if (const okl_long e = found(directory, name_in(name), last::followed, p); failed(e)) return e;
             continue;
         }
         okl_long asked = flags;
@@ -166,7 +172,7 @@ bool starts_with(const char* s, const char* with) {
         }
         r = kopenat(at_fdcwd, as(p.at), asked, mode);
         if (follows && !again && (r == -e_loop || r == -e_notdir) && kind_of(p.at) == kLink) {
-            if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
+            if (const okl_long e = found(directory, name_in(name), last::followed, p); failed(e)) return e;
             continue;
         }
         if (r == -e_acces && shared().guarded == 2 && starts_with(p.at, "/proc/"))
@@ -206,7 +212,7 @@ okl_long once_more(okl_long n, const okl_long* x) {
     constexpr okl_long write = 2;
     if (!name_there(x[1])) return -e_fault;
     place p;
-    if (const okl_long r = find(x[0], name_in(x[1]), how, p); failed(r)) return r;
+    if (const okl_long r = found(x[0], name_in(x[1]), how, p); failed(r)) return r;
     const okl_long r = ask(n, at_fdcwd, as(p.at), x[2], x[3]);
     if (failed(r) || (x[2] & write) == 0 || !only_read(p)) return r;
     const unsigned kind = kind_of(p.at);
@@ -217,7 +223,7 @@ okl_long once_more(okl_long n, const okl_long* x) {
     if ((flags & kEmptyName) != 0 && (name == 0 || empty(name))) return ask(c_newfstatat, directory, name, into, flags);
     if (!name_there(name)) return -e_fault;
     place p;
-    if (const okl_long r = find(directory, name_in(name), last::kept, p); failed(r)) return r;
+    if (const okl_long r = found(directory, name_in(name), last::kept, p); failed(r)) return r;
     const okl_long r = ask(c_newfstatat, at_fdcwd, as(p.at), into, flags | kNoFollow);
     if (failed(r) || (flags & kNoFollow) != 0) return r;
     unsigned mode;
@@ -227,16 +233,16 @@ okl_long once_more(okl_long n, const okl_long* x) {
     copy(&mode, reinterpret_cast<const char*>(into) + 16, sizeof mode);
 #endif
     if ((mode & kKind) != kLink) return r;
-    if (const okl_long e = find(directory, name_in(name), last::followed, p); failed(e)) return e;
+    if (const okl_long e = found(directory, name_in(name), last::followed, p); failed(e)) return e;
     return ask(c_newfstatat, at_fdcwd, as(p.at), into, flags);
 }
 
 // What a link of `/proc' says is told in the program's names.
 [[gnu::noinline]] okl_long readlink_(okl_long directory, okl_long name, okl_long into, okl_long room) {
-    if (empty(name)) return ask(c_readlinkat, directory, name, into, room);
     if (!name_there(name)) return -e_fault;
+    if (*name_in(name) == 0) return ask(c_readlinkat, directory, name, into, room);
     place p;
-    if (const okl_long r = find(directory, name_in(name), last::kept, p); failed(r)) return r;
+    if (const okl_long r = found(directory, name_in(name), last::kept, p); failed(r)) return r;
     static constexpr char proc[] = "/proc/";
     for (int i = 0; i < 6; ++i) if (p.at[i] != proc[i]) return ask(c_readlinkat, at_fdcwd, as(p.at), into, room);
     if (static_cast<int>(room) <= 0) return -e_inval;
@@ -265,8 +271,8 @@ okl_long once_more(okl_long n, const okl_long* x) {
 [[gnu::noinline]] okl_long two(okl_long n, okl_long from, okl_long a, okl_long to, okl_long b, okl_long flags, last how) {
     if (!name_there(a) || !name_there(b)) return -e_fault;
     place p, q;
-    if (const okl_long r = find(from, name_in(a), how, p); failed(r)) return r;
-    if (const okl_long r = find(to, name_in(b), last::itself, q); failed(r)) return r;
+    if (const okl_long r = found(from, name_in(a), how, p); failed(r)) return r;
+    if (const okl_long r = found(to, name_in(b), last::itself, q); failed(r)) return r;
     const bool moves = n == c_renameat2;
     // What is given at a name has no other, and nothing takes its place; the names beneath one that is moved would not go with it.
     if (moves && (p.point != place::none || q.point == place::at_it)) return -e_busy;
@@ -339,7 +345,7 @@ struct address {
     copy(name, s->path, k);
     name[k] = 0;
     place p;
-    if (const okl_long r = find(at_fdcwd, name, made ? last::itself : last::followed, p); failed(r)) return r;
+    if (const okl_long r = found(at_fdcwd, name, made ? last::itself : last::followed, p); failed(r)) return r;
     if (made && p.read_only) return kind_of(p.at) != 0 ? -e_addrinuse : -e_rofs;
     // Made where the program is, it has the name that was given, there and here.
     if (made) { const char* c = name; while (*c != 0 && *c != '/') ++c; if (*c == 0) return 1; }
@@ -590,7 +596,7 @@ okl_long to_who_one_is(okl_long n, const okl_long* x) {
         if ((x[4] & kNoFollow) != 0) {
             place p;
             kstat st{};
-            if (const okl_long r = find(x[0], by, last::kept, p); failed(r)) return r;
+            if (const okl_long r = found(x[0], by, last::kept, p); failed(r)) return r;
             if (!failed(kfstatat(at_fdcwd, p.at, &st, kNoFollow)) && (st.mode & 0170000) == 0120000) return -e_loop;
         }
         if (by[0] == '/' || static_cast<int>(x[0]) == at_fdcwd) return start(by, argv, envp);
@@ -598,7 +604,7 @@ okl_long to_who_one_is(okl_long n, const okl_long* x) {
         // programs reads there which it is to be.
         place p;
         p.found = name;
-        if (const okl_long r = find(x[0], ".", last::followed, p); failed(r)) return r;
+        if (const okl_long r = found(x[0], ".", last::followed, p); failed(r)) return r;
         const okl_uptr n = length(name), more = length(by);
         if (n + 1 + more >= sizeof name) return -e_nametoolong;
         if (n > 1) name[n] = '/';
@@ -618,7 +624,7 @@ okl_long to_who_one_is(okl_long n, const okl_long* x) {
 [[gnu::noinline]] okl_long link_of_descriptor(okl_long* x) {
     if (!name_there(x[3])) return -e_fault;
     place p;
-    if (const okl_long r = find(x[2], name_in(x[3]), last::itself, p); failed(r)) return r;
+    if (const okl_long r = found(x[2], name_in(x[3]), last::itself, p); failed(r)) return r;
     char it[48];
     text(it, sizeof it) << "/proc/" << static_cast<okl_u64>(ask(nr_getpid)) << "/fd/" << static_cast<okl_u64>(static_cast<unsigned>(x[0]));
     return p.read_only ? -e_rofs : leads_to_read_only(it) ? -e_xdev : ask(c_linkat, x[0], x[1], at_fdcwd, as(p.at), x[4]);
@@ -735,8 +741,9 @@ okl_long answer(okl_long n, okl_long* x, interrupted* by) {
         case c_getsockname: case c_getpeername: return says_a_name(n, x, 1, false, by);
         case c_accept: case c_accept4: return says_a_name(n, x, 1, true, by);
         case c_recvfrom: return says_a_name(n, x, 4, true, by);
-        case c_mmap:     return mapped(x);       // these two of what lays programs out alone: no signal is raised at them
+        case c_mmap:     return mapped(x);       // these three of what lays programs out alone: no signal is raised at them
         case c_mprotect: return forbidden(x);
+        case c_munmap:   return unmapped(x);
         case c_rt_sigaction:   return at_a_signal(x);
         case c_rt_sigprocmask: return held_signals(x, by);
         case c_sigaltstack:    return own_stack(x, by);

@@ -19,7 +19,7 @@ struct grant {
     okl_u32 read_only;
 };
 // A file whose calls are replaced already (ready.h).
-struct replaced { okl_uptr from, bytes; okl_long at; okl_uptr parts, near; };
+struct replaced { okl_uptr from, bytes; okl_long at; okl_uptr parts, near; bool behind; };
 struct prepared {
     okl_u64  device, node, size, changed;    // which file it is
     okl_u32  state, met;
@@ -54,7 +54,7 @@ struct book {
     socket_said sockets[kSockets];
     const char* text(okl_u32 at) const { return reinterpret_cast<const char*>(this) + at; }
 };
-inline constexpr okl_u32 kVersion = 3;
+inline constexpr okl_u32 kVersion = 4;
 inline constexpr int kKept = 3;              // descriptors, from `kept' on, that no program of the start closes
 inline constexpr okl_long kBookBytes = sizeof(book) + 2 * kGrants * kName;    // of which there is as much as is written
 
@@ -76,6 +76,7 @@ struct place {
     okl_uptr n;
     char*    found = nullptr;
     bool     read_only;
+    bool     nowhere = false;    // a directory on the way to it is not there
     int      by;           // the number of the grant that shows it; -1: none does (`beside')
     enum { none, at_it, above_it } point;    // asked for with `last::itself': whether it is the place of a grant, or one lies beneath it
     char     at[kName];    // the last, for as a rule its beginning is all that is touched

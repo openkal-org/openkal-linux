@@ -55,15 +55,18 @@ inline constexpr okl_uptr kFurthest = okl_uptr{1} << 30;
 #else
 inline constexpr okl_uptr kFurthest = okl_uptr{120} << 20;
 #endif
-void write_part(char* to, okl_uptr at, okl_uptr after, okl_long n);
+struct spot {
+    const unsigned char* at = nullptr;    // where the jump is written; nullptr: this place is left as it is
+    okl_uptr             between = 0;     // bytes behind what it lies over that are done where it goes, for they come before the call (x86_64)
+    okl_long             n = -1;          // the call; -1: it is not said before it (aarch64)
+};
+inline constexpr okl_uptr kWritten = 5;     // the bytes of a jump, and of what it lies over
+inline constexpr okl_uptr kBetween = 24;    // as much of that as there is room for
+// Of the call whose instruction ends at `after', with nothing read before `from'. In this process's memory, or in a copy of it.
+spot spot_of(const unsigned char* after, const unsigned char* from);
+void write_part(char* to, okl_uptr at, okl_uptr after, const spot& it);
 void write_jump(char* to, okl_uptr from, okl_uptr there);
 void seen_by_instructions(char* at, okl_uptr n);
-
-#if !defined(__x86_64__)
-// Whether the `svc' at `w' may lie elsewhere. The one by which a C library asks what a thread may be ended at (pthread_cancel) may not: who
-// ends it looks whether the thread stands there. It is told its number as the second argument, and is a function's last instruction but one.
-bool is_replaceable(const okl_u32* w, const okl_u32* from);
-#endif
 
 // Whether call `n' is one of those that are answered here, in some cases at least.
 bool answered_here(okl_ulong n);
