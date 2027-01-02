@@ -15,7 +15,17 @@ namespace {
     if (fault) *static_cast<volatile int*>(nullptr) = 1;
     else kal_abort("it cannot go on\n", 16);
 }
-const child kEnds{"ends", [](std::vector<std::string> a) { leads_there(a.at(0) == "fault"); return 0; }};
+// Its name is some hundreds of letters as it is written in the file.
+template <class... Any> [[gnu::noinline]] void leads_on(bool fault, const Any&... any) { leads_there(fault); static_cast<void>((any.size() + ... + 0)); }
+const child kEnds{"ends", [](std::vector<std::string> a) {
+    leads_on(a.at(0) == "fault", a, std::map<std::string, std::vector<std::string>>{}, std::set<std::pair<std::string, std::string>>{}, std::map<std::wstring, std::vector<std::u16string>>{});
+    return 0;
+}};
+bool each_line_is_one(const std::string& report) {
+    for (const auto line : report | std::views::split('\n'))
+        if (const std::string_view one{line}; !one.empty() && (!one.starts_with("openkal: ") || one.size() > 2400)) return false;
+    return report.ends_with('\n');
+}
 
 struct Ended { std::string said, kept; int files { 0 }; bool by_signal { false }; };
 Ended ends(const std::string& how, const std::string& reports) {
@@ -55,10 +65,10 @@ UTest a_report_is_kept{"a_report_is_kept_beside", [] {
     expect(::mkdtemp(where) != nullptr) << "a directory";
     const std::string reports = where;
     const auto fault = ends("fault", reports);
-    expect(fault.by_signal && fault.files == 1 && fault.kept == fault.said && fault.kept.starts_with("openkal: fault: ") && fault.kept.contains("leads_there")) << fault.kept << fault.said;
+    expect(fault.by_signal && fault.files == 1 && fault.kept == fault.said && fault.kept.starts_with("openkal: fault: ") && fault.kept.contains("leads_there") && fault.kept.contains("leads_on") && each_line_is_one(fault.kept)) << fault.kept << fault.said;
     std::filesystem::remove_all(reports), std::filesystem::create_directory(reports);
     const auto abort = ends("abort", reports);
-    expect(abort.by_signal && abort.files == 1 && abort.kept.starts_with("openkal: abort: it cannot go on\nopenkal:   #0 ") && abort.kept.contains("leads_there")) << abort.kept;
+    expect(abort.by_signal && abort.files == 1 && abort.kept.starts_with("openkal: abort: it cannot go on\nopenkal:   #0 ") && abort.kept.contains("leads_there") && abort.kept.contains("leads_on") && each_line_is_one(abort.kept)) << abort.kept;
     expect(abort.said == "it cannot go on\n") << "its user reads what it says, and no more" << abort.said;
     std::filesystem::remove_all(reports);
     // Nobody asked for it, or it cannot be kept: nothing else changes.
