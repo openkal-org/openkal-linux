@@ -2,6 +2,16 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.22 adds
+
+**Memory without a name can be sealed by whoever it is given to** (`KAL_OPEN_ANONYMOUS`, `MFD_ALLOW_SEALING`). A program hands a display the
+memory its picture is in. A page of it that is taken away ends the display as it reads, so the display seals the memory against being
+shortened before it maps it, and could not. Nothing is sealed here: a program gives its memory a length as before.
+
+**Where a program was is known on AArch64 where return addresses are signed** (`pac-ret`, as in every image of openkal's platform). The
+signature was left in the addresses of a report and of a sample, and no file or function was found at any of them but the first; it is taken
+off. `tools/arch-check.sh aarch64` signs them, and is among the checks.
+
 ## What 0.28.21 adds (openkal 0.27.13, entry 91)
 
 **Which instructions a program may use** (openkal 0.27.13, `kal_task_instructions`, `KAL_TASK_PROP_INSTRUCTIONS`), on 64-bit ARM: the value

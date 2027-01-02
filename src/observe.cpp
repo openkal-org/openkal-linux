@@ -285,6 +285,19 @@ constexpr okl_uptr frame_record_below = 2 * sizeof(okl_uptr);
 constexpr okl_uptr frame_record_below = 0;
 #endif
 
+// A return address as it is in the program. On AArch64 a function may sign the one it keeps (pac-ret, as every image of
+// openkal's platform does), and the signature lies in the bits no address uses: nothing is found at what is read there.
+// The instruction that takes it off (`xpaclri') is a hint, which a processor without signatures passes over.
+okl_uptr unsigned_return(okl_uptr at) {
+#if defined(__aarch64__)
+    register okl_uptr lr __asm__("x30") = at;
+    __asm__ volatile("hint #7" : "+r"(lr));
+    return lr;
+#else
+    return at;
+#endif
+}
+
 // The return addresses of a chain of frame pointers.
 int walk(frame_regs r, okl_uptr* pcs, int max) {
     int n = 0;
@@ -295,7 +308,7 @@ int walk(frame_regs r, okl_uptr* pcs, int max) {
         okl_uptr pair[2];
         if (!peek(fp - frame_record_below, pair, sizeof pair)) break;
         if (pair[1] == 0) break;
-        pcs[n++] = pair[1];
+        pcs[n++] = unsigned_return(pair[1]);
         if (pair[0] <= fp) break;      // a chain runs toward older frames
         fp = pair[0];
     }
