@@ -360,7 +360,7 @@ void tell_frames(frame_regs from, int first, int second) {
     const int n = walk(from, pcs, 64);
     for (int i = 0; i < n; ++i) {
         l.s("openkal:   #").dec(static_cast<okl_uptr>(i)).s(" ").hex(pcs[i]);
-        describe_frame(l, i == 0 ? pcs[i] : pcs[i] - 1);
+        describe_frame(l, i == 0 && from.pc ? pcs[i] : pcs[i] - 1);   // all but where it stands are where a call returns to
         l.s("\n");
         tell(l, first, second);
     }
