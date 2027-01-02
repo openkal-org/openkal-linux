@@ -11,7 +11,8 @@ of an identification register, which the kernel reads for a program with what it
 **What ended a program is kept for whoever started it** (`KAL_REPORTS`, a directory): the report of a fault, which its user reads on the
 error stream, is written there as well, in `<number of the program>.report`. A program that ends itself (`kal_abort`) tells its user its message and
 no more, as C has it of `abort`; there it is written with the frames it came by, so an exception nobody takes says where it was thrown. A
-directory that cannot be written to changes nothing.
+directory that cannot be written to changes nothing. A stack that is used up is called that, where the report had named it an access to memory
+that is not there.
 
 ## What 0.28.20 adds (openkal 0.27.12, entry 90)
 

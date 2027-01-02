@@ -367,11 +367,16 @@ void tell_frames(frame_regs from, int first, int second) {
     }
 }
 
+// A STACK THAT IS USED UP is a fault beside the stack pointer, in what lies beneath the stack: nothing else says so here, and
+// a wild address does not fall there but by chance.
+bool used_up(int signo, okl_uptr at, okl_uptr sp) { return (signo == 11 || signo == 7) && at < sp + 4096 && at + 65536 >= sp; }
+
 void report(int signo, void* info, void* uc) {
     const auto* si = static_cast<const siginfo_head*>(info);
     const int beside = kept_beside();
+    const bool stack = si && used_up(signo, si->addr, from_context(uc).sp);
     line l;
-    l.s("openkal: fault: ").s(fault_name(signo, si ? si->code : 0)).s(" at ").hex(si ? si->addr : 0).s("\n");
+    l.s("openkal: fault: ").s(stack ? "the stack is exhausted" : fault_name(signo, si ? si->code : 0)).s(" at ").hex(si ? si->addr : 0).s("\n");
     tell(l, 2, beside);
     tell_frames(from_context(uc), 2, beside);
     if (beside >= 0) okl::sys(okl::nr_close, beside);
