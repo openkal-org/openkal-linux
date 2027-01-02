@@ -775,11 +775,14 @@ int kal_fs_open_dir(kal_dir base, const char* name, kal_uintptr len, kal_dir* ou
 int kal_fs_open(kal_dir base, const char* name, kal_uintptr len,
                 kal_uintptr flags, kal_file* out) {
     // A file with no name (openkal 0.27): this kernel's anonymous memory file, read, written, sized
-    // and mapped as any file; `base' and `name' are not consulted.
+    // and mapped as any file; `base' and `name' are not consulted. Whoever it is given to may seal
+    // it against being shortened (fcntl, F_SEAL_SHRINK) before they map it: a display does, which
+    // would be ended by a page that is gone.
     if (flags & KAL_OPEN_ANONYMOUS) {
         if (out == nullptr || len != 0) return kal_err_invalid;
         const char tag[] = "openkal";
-        const okl_long r = okl::sys(okl::nr_memfd_create, reinterpret_cast<okl_long>(tag), 1 /* MFD_CLOEXEC */);
+        const okl_long r = okl::sys(okl::nr_memfd_create, reinterpret_cast<okl_long>(tag),
+                                  3 /* MFD_CLOEXEC | MFD_ALLOW_SEALING */);
         if (okl::failed(r)) return okl::translate(r);
         out->h = okl::pack(static_cast<int>(r));
         return kal_ok;

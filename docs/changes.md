@@ -2,6 +2,12 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.22 adds
+
+**Memory without a name can be sealed by whoever it is given to** (`KAL_OPEN_ANONYMOUS`, `MFD_ALLOW_SEALING`). A program hands a display the
+memory its picture is in. A page of it that is taken away ends the display as it reads, so the display seals the memory against being
+shortened before it maps it, and could not. Nothing is sealed here: a program gives its memory a length as before.
+
 ## What 0.28.21 adds (openkal 0.27.13, entry 91)
 
 **Which instructions a program may use** (openkal 0.27.13, `kal_task_instructions`, `KAL_TASK_PROP_INSTRUCTIONS`), on 64-bit ARM: the value
