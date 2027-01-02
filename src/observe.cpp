@@ -340,6 +340,7 @@ int kept_beside() {
         if (key[k]) continue;
         line path;
         path.s(*e + k).s("/").dec(static_cast<okl_uptr>(okl::sys(okl::nr_getpid))).s(".report");
+        if (path.n + 1 >= sizeof path.b) return -1;   // a name cut short is another's
         path.b[path.n] = '\0';
         const okl_long fd = okl::openat(okl::at_fdcwd, reinterpret_cast<okl_long>(path.b), okl::o_wronly | okl::o_creat | okl::o_append | okl::o_cloexec, 0600);
         return okl::failed(fd) ? -1 : static_cast<int>(fd);

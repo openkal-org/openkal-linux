@@ -2,7 +2,11 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
-## What 0.28.21 adds
+## What 0.28.21 adds (openkal 0.27.13, entry 91)
+
+**Which instructions a program may use** (openkal 0.27.13, `kal_task_instructions`, `KAL_TASK_PROP_INSTRUCTIONS`), on 64-bit ARM: the value
+of an identification register, which the kernel reads for a program with what it lets one use. The kernel says that it does (`HWCAP_CPUID`, Linux
+4.11); on an older one nothing is claimed.
 
 **What ended a program is kept for whoever started it** (`KAL_REPORTS`, a directory): the report of a fault, which its user reads on the
 error stream, is written there as well, in `<number of the program>.report`. A program that ends itself (`kal_abort`) tells its user its message and

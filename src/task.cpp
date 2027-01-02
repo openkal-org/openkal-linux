@@ -10,7 +10,7 @@
 // stated. Defined in env.cpp, and declared here rather than taken from a
 // header because it is this implementation's own arrangement rather than a
 // name openkal has.
-namespace okl { okl_ulong auxval(okl_ulong key); }
+namespace okl { okl_ulong auxval(okl_ulong key); bool instructions_are_told(); }
 
 // Execution contexts come from one of two places, and which one is a property
 // of the program rather than of this implementation.
@@ -830,7 +830,8 @@ kal_uintptr okl_task_props(void) {
     return KAL_TASK_PROP_PREEMPTIVE | KAL_TASK_PROP_PARALLEL
          | KAL_TASK_PROP_WAIT_TIMEOUT | KAL_TASK_PROP_THREAD_LOCAL
          | KAL_TASK_PROP_PRIORITY
-         | (okl::lent() ? 0u : KAL_TASK_PROP_INTERRUPT);    // interrupt.cpp
+         | (okl::lent() ? 0u : KAL_TASK_PROP_INTERRUPT)     // interrupt.cpp
+         | (okl::instructions_are_told() ? KAL_TASK_PROP_INSTRUCTIONS : 0u);   // instructions.cpp
 }
 
 // THE CORES OF THE PROCESSORS THIS PROGRAM MAY RUN ON. The kernel states each
