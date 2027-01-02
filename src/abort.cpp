@@ -1,11 +1,13 @@
 #include "sys.h"
 #include "rights.h"
+#include "lent.h"
 #include <openkal/abort.h>
 
 extern "C" {
 
 [[noreturn]] void kal_abort(const char* msg, kal_uintptr len) {
     if (msg != nullptr && len != 0) okl::write_all(2, msg, len);
+    okl::report_abort(msg, len, __builtin_frame_address(0));
     // The kernel's own means of stopping a program whose state has been
     // declared impossible. A C library's abort() raises a signal so that a
     // handler and a core dump follow; this implementation is beneath any C

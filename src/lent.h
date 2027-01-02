@@ -20,6 +20,9 @@ inline bool lent() { return openkal_process_lent != 0 && openkal_process_own == 
 // program has now (env.cpp).
 char** environment();
 
+// Where a program that ends itself was, for whoever keeps its reports (observe.cpp).
+void report_abort(const char* msg, okl_uptr len, void* frame);
+
 // execve(2) and execveat(2), for the program that takes this one's place or that of an image of it: it is begun with
 // as many descriptors as this one was (env.cpp). Returns only where it was not replaced.
 okl_long replace(okl_long number, okl_long a, okl_long b, okl_long c, okl_long d = 0, okl_long e = 0);
