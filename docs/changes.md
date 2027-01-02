@@ -2,6 +2,22 @@
 
 Newest first, as the README kept them before it was shortened; the README states the current release.
 
+## What 0.28.21 adds (openkal 0.27.13, entry 91)
+
+**Which instructions a program may use** (openkal 0.27.13, `kal_task_instructions`, `KAL_TASK_PROP_INSTRUCTIONS`), on 64-bit ARM: the value
+of an identification register, which the kernel reads for a program with what it lets one use. The kernel says that it does (`HWCAP_CPUID`, Linux
+4.11); on an older one nothing is claimed.
+
+**What ended a program is kept for whoever started it** (`KAL_REPORTS`, a directory): the report of a fault, which its user reads on the
+error stream, is written there as well, in `<number of the program>.report`. A program that ends itself (`kal_abort`) tells its user its message and
+no more, as C has it of `abort`; there it is written with the frames it came by, so an exception nobody takes says where it was thrown. What
+memory the program held, and the most it did, follows the frames there. A
+directory that cannot be written to changes nothing. A stack that is used up is called that, where the report had named it an access to memory
+that is not there.
+
+**A context is interrupted under an emulator of a program alone** (qemu-user). It takes an arrangement for the highest signals and refuses to
+send them, so `kal_task_interrupt` said that it could not; a signal that cannot be sent is passed over now, and the next lower one chosen.
+
 ## What 0.28.20 adds (openkal 0.27.12, entry 90)
 
 **A function runs in another context** (`kal_task_interrupt`, `KAL_TASK_PROP_INTERRUPT`). It is a real-time signal to one thread, of which the
