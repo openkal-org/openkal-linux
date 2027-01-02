@@ -16,7 +16,7 @@ namespace {
     else kal_abort("it cannot go on\n", 16);
 }
 // Its name is some hundreds of letters as it is written in the file.
-template <class... Any> [[gnu::noinline]] void leads_on(bool fault, const Any&... any) { leads_there(fault); static_cast<void>((any.size() + ... + 0)); }
+template <class... Any> [[gnu::noinline]] void leads_on(bool fault, const Any&... any) { leads_there(fault); [[maybe_unused]] volatile std::size_t after = (any.size() + ... + 0); }
 [[gnu::noinline]] unsigned down(unsigned depth) {
     volatile unsigned char room[2048];
     room[depth % sizeof room] = static_cast<unsigned char>(depth);
