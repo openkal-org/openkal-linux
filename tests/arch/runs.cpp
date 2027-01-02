@@ -85,6 +85,10 @@ static kal_uintptr entries_of(kal_dir base, const char (&name)[N]) {
 }
 [[gnu::noinline]] static kal_u64 sampled(kal_duration ns) { return sampled_inner(kal_time_monotonic() + ns) + 1; }
 
+// Where this program's own instructions lie, by its linker.
+extern "C" const char __executable_start[], etext[];
+static bool own(kal_uintptr pc) { return pc >= reinterpret_cast<kal_uintptr>(__executable_start) && pc < reinterpret_cast<kal_uintptr>(etext); }
+
 extern "C" int main(int, char**, char**) {
     say("openkal-linux on " OKL_ARCH "\n");
     check(sizeof(void*) == word, "a pointer is the architecture's word");
@@ -158,9 +162,13 @@ extern "C" int main(int, char**, char**) {
         static kal_prof_sample samples[64];
         const kal_intptr got = kal_prof_sample_take(samples, 64);
         kal_prof_sample_end();
-        bool deep = false;
-        for (kal_intptr i = 0; i < got; ++i) deep = deep || (samples[i].depth >= 3 && samples[i].pc[0] != 0);
+        bool deep = false, known = true;
+        for (kal_intptr i = 0; i < got; ++i) {
+            deep = deep || (samples[i].depth >= 3 && samples[i].pc[0] != 0);
+            for (kal_uintptr k = 1; k < samples[i].depth; ++k) known = known && own(samples[i].pc[k]);
+        }
         check(got > 0 && deep, "a sample holds the work and the frames above it");
+        check(known, "each frame above it is a place in this program, also where return addresses are signed");
     }
     // The record of a signal's action is as long as what is written into it: the kernel writes its
     // own record, and qemu's user-mode translator writes the riscv64 record with a restorer slot.
