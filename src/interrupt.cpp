@@ -62,11 +62,14 @@ place* one_to_write() {
 
 // THE SIGNAL, CHOSEN AT THE FIRST USE: the highest that nobody has arranged anything for, and none of the three that the C libraries of
 // this system keep. 0 while none is chosen, -1 where there is none.
-int g_signal = 0;
+//
+// ONE THAT CANNOT BE SENT IS PASSED OVER. An emulator of a program alone (qemu-user) has fewer signals than the program sees: it takes an
+// arrangement for the highest and refuses to send them. The next lower is chosen then.
+int g_signal = 0, g_highest = 63;
 
 int signal_of_ours() {
     if (const int chosen = __atomic_load_n(&g_signal, __ATOMIC_ACQUIRE); chosen != 0) return chosen;
-    for (int signo = 63; signo > 34; --signo) {
+    for (int signo = __atomic_load_n(&g_highest, __ATOMIC_ACQUIRE); signo > 34; --signo) {
         okl::k_sigaction had{};
         if (okl::failed(okl::sys(okl::nr_rt_sigaction, signo, 0, reinterpret_cast<okl_long>(&had), sizeof had.mask))) continue;
         // Another context that chooses at this moment has put this very handler there.
@@ -78,6 +81,15 @@ int signal_of_ours() {
     }
     __atomic_store_n(&g_signal, -1, __ATOMIC_RELEASE);
     return -1;
+}
+
+// Whether another is to be tried: this one cannot be sent, or somebody found that before.
+bool passed_over(int signo) {
+    int highest = __atomic_load_n(&g_highest, __ATOMIC_ACQUIRE);
+    while (highest >= signo && !__atomic_compare_exchange_n(&g_highest, &highest, signo - 1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {}
+    int chosen = signo;
+    __atomic_compare_exchange_n(&g_signal, &chosen, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    return signal_of_ours() > 0;
 }
 
 }  // namespace
@@ -98,7 +110,12 @@ extern "C" int kal_task_interrupt(kal_uintptr task, void (*fn)(void*), void* arg
     t.signo = signo;
     t.code  = kFromAProgram;
     t.by    = {static_cast<int>(okl::sys(okl::nr_getpid)), static_cast<unsigned>(okl::sys(okl::nr_getuid)), {static_cast<int>(p - g_places)}};
-    const okl_long r = okl::sys(okl::nr_rt_tgsigqueueinfo, t.by.pid, context, signo, reinterpret_cast<okl_long>(&t));
+    okl_long r = 0;
+    for (;;) {
+        r = okl::sys(okl::nr_rt_tgsigqueueinfo, t.by.pid, context, t.signo, reinterpret_cast<okl_long>(&t));
+        if (r != -okl::e_inval || !passed_over(t.signo)) break;
+        t.signo = signal_of_ours();
+    }
     if (!okl::failed(r)) return kal_ok;
     __atomic_store_n(&p->of, 0, __ATOMIC_RELEASE);
     return r == -okl::e_srch ? kal_err_invalid : r == -okl::e_again ? kal_err_again : okl::translate(r);

@@ -15,6 +15,9 @@ memory the program held, and the most it did, follows the frames there. A
 directory that cannot be written to changes nothing. A stack that is used up is called that, where the report had named it an access to memory
 that is not there.
 
+**A context is interrupted under an emulator of a program alone** (qemu-user). It takes an arrangement for the highest signals and refuses to
+send them, so `kal_task_interrupt` said that it could not; a signal that cannot be sent is passed over now, and the next lower one chosen.
+
 ## What 0.28.20 adds (openkal 0.27.12, entry 90)
 
 **A function runs in another context** (`kal_task_interrupt`, `KAL_TASK_PROP_INTERRUPT`). It is a real-time signal to one thread, of which the
