@@ -71,7 +71,7 @@ UTest a_report_is_kept{"a_report_is_kept_beside", [] {
     expect(::mkdtemp(where) != nullptr) << "a directory";
     const std::string reports = where;
     const auto fault = ends("fault", reports);
-    expect(fault.by_signal && fault.files == 1 && fault.kept == fault.said && fault.kept.starts_with("openkal: fault: ") && fault.kept.contains("leads_there") && fault.kept.contains("leads_on") && each_line_is_one(fault.kept)) << fault.kept << fault.said;
+    expect(fault.by_signal && fault.files == 1 && fault.kept.starts_with(fault.said) && fault.kept.contains("\nopenkal: memory: ") && !fault.said.contains("memory: ") && fault.kept.starts_with("openkal: fault: ") && fault.kept.contains("leads_there") && fault.kept.contains("leads_on") && each_line_is_one(fault.kept)) << fault.kept << fault.said;
     std::filesystem::remove_all(reports), std::filesystem::create_directory(reports);
     const auto abort = ends("abort", reports);
     expect(abort.by_signal && abort.files == 1 && abort.kept.starts_with("openkal: abort: it cannot go on\nopenkal:   #0 ") && abort.kept.contains("leads_there") && abort.kept.contains("leads_on") && each_line_is_one(abort.kept)) << abort.kept;

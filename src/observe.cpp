@@ -13,6 +13,7 @@
 #include "rights.h"
 #include <openkal/debug.h>
 #include <openkal/exec.h>
+#include <openkal/process.h>
 #include <openkal/prof.h>
 #include <openkal/task.h>
 
@@ -355,6 +356,16 @@ void tell(line& l, int first, int second) {
     l.n = 0;
 }
 
+// What the program held as it ended, which nobody can ask for afterwards: of the one that keeps account alone.
+void tell_memory(line& l, int beside) {
+    kal_process self{};
+    kal_program_info of{};
+    of.self_size = sizeof of;
+    if (beside < 0 || kal_process_self(&self) != kal_ok || kal_process_info(self, KAL_PINFO_MEMORY, &of) != kal_ok || !(of.present & KAL_PINFO_MEMORY)) return;
+    l.s("openkal: memory: ").dec(static_cast<okl_uptr>(of.memory_bytes)).s(" bytes, at most ").dec(static_cast<okl_uptr>(of.memory_peak_bytes)).s("\n");
+    tell(l, -1, beside);
+}
+
 void tell_frames(frame_regs from, int first, int second) {
     line l;
     okl_uptr pcs[64];
@@ -379,6 +390,7 @@ void report(int signo, void* info, void* uc) {
     l.s("openkal: fault: ").s(stack ? "the stack is exhausted" : fault_name(signo, si ? si->code : 0)).s(" at ").hex(si ? si->addr : 0).s("\n");
     tell(l, 2, beside);
     tell_frames(from_context(uc), 2, beside);
+    tell_memory(l, beside);
     if (beside >= 0) okl::sys(okl::nr_close, beside);
 }
 
@@ -587,6 +599,7 @@ void okl::report_abort(const char* msg, okl_uptr len, void* frame) {
     frame_regs here{};
     here.fp = reinterpret_cast<okl_uptr>(frame);
     tell_frames(here, -1, beside);
+    tell_memory(l, beside);
     okl::sys(okl::nr_close, beside);
 }
 
